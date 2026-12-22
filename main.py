@@ -23,7 +23,9 @@ from linebot.v3.messaging import (
     TextMessage,
     ImageMessage,
     StickerMessage,
+    FlexMessage,
 )
+from linebot.v3.messaging.models import FlexContainer
 from linebot.v3.webhook import WebhookParser
 from linebot.v3.webhooks import MessageEvent
 
@@ -297,12 +299,50 @@ async def lifespan(app: FastAPI):
 
 
 
-app = FastAPI(title="LINE 커뮤니티 봇", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="LINE 커뮤니티 봇", version="2.1.0", lifespan=lifespan)
 
 
-@app.get("/")
+DASHBOARD_DIR = Path(__file__).resolve().parent / "linebot_app" / "web"
+
+
+@app.get("/", include_in_schema=False)
+async def dashboard_home():
+    """Serve the dark operations dashboard; the data API remains token-protected."""
+    dashboard_file = DASHBOARD_DIR / "index.html"
+    if not dashboard_file.is_file():
+        return {"status": "ok", "service": "line-community-bot"}
+    return FileResponse(dashboard_file, media_type="text/html; charset=utf-8")
+
+
+@app.get("/health", include_in_schema=False)
 async def health():
     return {"status": "ok", "service": "line-community-bot"}
+
+
+@app.get("/api/dashboard/summary")
+async def dashboard_summary(request: Request):
+    """Return operational metrics only to a caller with the dashboard admin token."""
+    expected = settings.admin_api_token
+    supplied = request.headers.get("X-Admin-Token", "")
+    if not expected or not supplied or not __import__("hmac").compare_digest(expected, supplied):
+        raise HTTPException(status_code=403, detail="관리자 인증에 실패했습니다.")
+
+    current = await statistics()
+    async with db_connect() as db:
+        users_row = await (await db.execute("SELECT COUNT(*) AS n FROM users")).fetchone()
+        chats_row = await (await db.execute("SELECT COUNT(DISTINCT chat_id) AS n FROM messages")).fetchone()
+        pending_row = await (await db.execute("SELECT COUNT(*) AS n FROM mentions WHERE status='pending'")).fetchone()
+    return {
+        "status": "ok",
+        "date": current["date"],
+        "messages_total": int(current["total"] or 0),
+        "messages_today": int(current["day_count"] or 0),
+        "active_users_today": int(current["users"] or 0),
+        "users_total": int(users_row["n"] or 0),
+        "chats_total": int(chats_row["n"] or 0),
+        "pending_mentions": int(pending_row["n"] or 0),
+        "retention_days": RETENTION_DAYS,
+    }
 
 
 @app.get("/health/db")
@@ -929,9 +969,33 @@ async def callback(request: Request):
             continue
         reply_text = "\n\n".join(reply_parts)[:MAX_REPLY_CHARS]
         try:
+            # Short replies use a compact dark-accent Flex card; long replies retain
+            # LINE text messages to avoid Flex component limits and preserve content.
+            if len(reply_text) <= 1800:
+                title, _, body = reply_text.partition("\n")
+                flex_contents = FlexContainer.from_dict({
+                    "type": "bubble",
+                    "size": "giga",
+                    "body": {
+                        "type": "box",
+                        "layout": "vertical",
+                        "spacing": "md",
+                        "backgroundColor": "#151B2B",
+                        "paddingAll": "20px",
+                        "contents": [
+                            {"type": "text", "text": title[:120], "weight": "bold", "size": "lg", "color": "#F4F7FF", "wrap": True},
+                            {"type": "separator", "color": "#303A52"},
+                            {"type": "text", "text": body or title, "size": "sm", "color": "#C5CEE0", "wrap": True}
+                        ]
+                    },
+                    "styles": {"body": {"backgroundColor": "#151B2B"}}
+                })
+                outgoing_message = FlexMessage(alt_text=reply_text[:400], contents=flex_contents)
+            else:
+                outgoing_message = TextMessage(text=reply_text)
             await api.reply_message(ReplyMessageRequest(
                 reply_token=event.reply_token,
-                messages=[TextMessage(text=reply_text)],
+                messages=[outgoing_message],
             ))
         except Exception:
             log.exception("대화방 %s의 이벤트 %s에 답장하지 못했습니다.", chat_id, event_id)
