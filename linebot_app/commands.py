@@ -50,6 +50,8 @@ def parse_command(text: str) -> ParsedCommand:
     stats_day_offset = int(stats_match.group(1)) if stats_match else 0
     if stats_match:
         command = "stats day"
+    elif command is None and re.fullmatch(r"/통계\s+(.+)", text):
+        command = "stats user"
     elif re.match(r"^/경고(?:\s|$)", text):
         command = "warnings"
 

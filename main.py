@@ -602,6 +602,7 @@ async def callback(request: Request):
                 "📊 통계\n"
                 "• /통계 — 현재 대화방 통계\n"
                 "• /통계 나 — 내 활동 기록\n"
+                "• /통계 @사용자 — 특정 사용자 통계 (방장·관리자 전용)\n"
                 "• /통계 -1 — 어제 통계\n\n"
                 "⚖️ 경고 관리 (관리자 전용)\n"
                 "• /경고 @사용자 — 경고 부여 / /경고 취소 @사용자 — 경고 취소\n"
@@ -617,6 +618,55 @@ async def callback(request: Request):
                 "• /입퇴장 전체 — 최근 기록 목록 / /입퇴장 @사용자 — 사용자별 기록\n"
                 "※ 입퇴장 알림은 전송하지 않고 기록만 저장합니다."
             )
+        elif command == "stats user":
+            # 지정 사용자 통계는 역할별 일반 명령어 권한과 무관하게 방장/관리자만 허용한다.
+            if not elevated_admin:
+                reply_parts.append(
+                    "🔒 관리자 전용 명령어예요.\n"
+                    "이 기능은 방장과 관리자만 사용할 수 있어요."
+                )
+            elif len(targets) != 1:
+                reply_parts.append(
+                    "❌ 조회할 사용자를 정확히 한 명 멘션해 주세요.\n"
+                    "사용법: /통계 @사용자"
+                )
+            else:
+                target_id = targets[0]
+                local_timezone = ZoneInfo(TIMEZONE_NAME)
+                local_start = datetime.combine(
+                    datetime.now(local_timezone).date(),
+                    datetime.min.time(),
+                    tzinfo=local_timezone,
+                )
+                start_utc = local_start.astimezone(timezone.utc).isoformat()
+                end_utc = (local_start + timedelta(days=1)).astimezone(
+                    timezone.utc
+                ).isoformat()
+
+                async with db_connect() as db:
+                    row = await (await db.execute(
+                        """SELECT
+                               COUNT(*) AS total_count,
+                               COUNT(*) FILTER (
+                                   WHERE created_at >= ? AND created_at < ?
+                               ) AS today_count
+                           FROM messages
+                           WHERE user_id = ?""",
+                        (start_utc, end_utc, target_id),
+                    )).fetchone()
+
+                target_name = await display_name_for(
+                    source_type, raw_chat_id, target_id, api
+                )
+                total_count = int(row["total_count"] or 0)
+                today_count = int(row["today_count"] or 0)
+                reply_parts.append(
+                    "👤 사용자 활동 기록\n"
+                    "━━━━━━━━━━━━━━\n"
+                    f"사용자: {target_name or '알 수 없음'}\n"
+                    f"💬 누적 채팅 수  {total_count:,}개\n"
+                    f"📅 오늘 채팅 수  {today_count:,}개"
+                )
         elif command in {"stats", "stats group", "stats day"}:
             raw_chat_id = field(source, "group_id", "groupId", "room_id", "roomId")
             offset = stats_day_offset if command == "stats day" else 0
@@ -636,19 +686,32 @@ async def callback(request: Request):
             if not user_id:
                 reply_parts.append("사용자 정보를 확인할 수 없어 통계를 표시할 수 없어요.")
             else:
+                local_timezone = ZoneInfo(TIMEZONE_NAME)
+                local_start = datetime.combine(
+                    datetime.now(local_timezone).date(),
+                    datetime.min.time(),
+                    tzinfo=local_timezone,
+                )
+                start_utc = local_start.astimezone(timezone.utc).isoformat()
+                end_utc = (local_start + timedelta(days=1)).astimezone(
+                    timezone.utc
+                ).isoformat()
                 async with db_connect() as db:
                     row = await (await db.execute(
-                        "SELECT COUNT(*) FROM messages WHERE user_id=?", (user_id,)
-                    )).fetchone()
-                    first = await (await db.execute(
-                        "SELECT first_seen,last_seen FROM users WHERE user_id=?", (user_id,)
+                        """SELECT
+                               COUNT(*) AS total_count,
+                               COUNT(*) FILTER (
+                                   WHERE created_at >= ? AND created_at < ?
+                               ) AS today_count
+                           FROM messages
+                           WHERE user_id = ?""",
+                        (start_utc, end_utc, user_id),
                     )).fetchone()
                 reply_parts.append(
                     "👤 내 활동 기록\n"
                     "━━━━━━━━━━━━━━\n"
-                    f"💬 누적 메시지  {row[0]:,}개\n"
-                    f"🌱 첫 기록  {format_datetime(first['first_seen'] if first else None)}\n"
-                    f"🕒 최근 활동  {format_datetime(first['last_seen'] if first else None)}"
+                    f"💬 누적 채팅 수  {int(row['total_count'] or 0):,}개\n"
+                    f"📅 오늘 채팅 수  {int(row['today_count'] or 0):,}개"
                 )
         elif command == "mentions":
             if not user_id:

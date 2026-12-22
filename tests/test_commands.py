@@ -14,6 +14,11 @@ class CommandParsingTests(unittest.TestCase):
         self.assertEqual(command.name, "stats day")
         self.assertEqual(command.stats_day_offset, 3)
 
+    def test_stats_user_mention_command(self):
+        self.assertEqual(parse_command("/통계 @홍길동").name, "stats user")
+        self.assertEqual(parse_command("/통계 나").name, "stats me")
+        self.assertEqual(parse_command("/통계 전체").name, "stats all")
+
     def test_membership_argument_is_still_recognized(self):
         self.assertEqual(parse_command("/입퇴장 전체").name, "membership")
 
