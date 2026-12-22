@@ -130,6 +130,14 @@ def minimum_messages_for_name(display_name: str | None) -> int | None:
     return classification[1] if classification else None
 
 
+
+def configured_group_emoji_label() -> str:
+    """현재 DB/환경 설정에서 불러온 그룹 이모티콘만 안내 문구에 표시한다."""
+    male = ", ".join(MALE_GROUP_EMOJIS) or "미설정"
+    female = ", ".join(FEMALE_GROUP_EMOJIS) or "미설정"
+    return f"{male} 남성 / {female} 여성"
+
+
 async def init_db():
     """Initialize PostgreSQL and restore persisted activity settings."""
     global MALE_GROUP_EMOJIS, FEMALE_GROUP_EMOJIS
@@ -220,7 +228,7 @@ async def format_stats(title, stats, source_type=None, chat_raw_id=None, api=Non
         f"💬 누적 메시지  {stats['total']:,}개",
         f"📅 해당 날짜 메시지  {stats['day_count']:,}개",
         f"👥 해당 날짜 활동 사용자  {stats['users']:,}명",
-        f"🎯 그룹별 하루 최소 소통량: 💫 {MALE_DAILY_MIN_MESSAGES:,}개 / 📡 {FEMALE_DAILY_MIN_MESSAGES:,}개",
+        f"🎯 그룹별 하루 최소 소통량: {configured_group_emoji_label()} · 남성 {MALE_DAILY_MIN_MESSAGES:,}개 / 여성 {FEMALE_DAILY_MIN_MESSAGES:,}개",
         "",
         "🏆 해당 날짜 활동 TOP 10  (그룹별 달성 여부)",
     ]
@@ -621,8 +629,8 @@ async def callback(request: Request):
                 "• !소통설정 — 현재 기준 확인 (관리자 전용)\n"
                 "• !소통설정 남성기준 90 — 남성 기준 변경\n"
                 "• !소통설정 여성기준 70 — 여성 기준 변경\n"
-                "• !소통설정 남성이모티콘 📹,🎬 — 남성 이모티콘 그룹 변경\n"
-                "• !소통설정 여성이모티콘 🛰️ — 여성 이모티콘 그룹 변경\n"
+                f"• !소통설정 남성이모티콘 {','.join(MALE_GROUP_EMOJIS) or '이모티콘목록'} — 남성 이모티콘 그룹 변경\n"
+                f"• !소통설정 여성이모티콘 {','.join(FEMALE_GROUP_EMOJIS) or '이모티콘목록'} — 여성 이모티콘 그룹 변경\n"
                 "• !역할설정 — 역할별 이름 이모티콘 확인 (관리자 전용)\n"
                 "• !역할설정 직급 이모티콘 — 역할별 이모티콘 지정 (관리자 전용)\n"
                 "• !권한설정 — 직급별 명령어 권한 확인 (방장/관리자 전용)\n"
@@ -630,7 +638,7 @@ async def callback(request: Request):
                 "• !키워드 설정 안녕 3 — 키워드 반응 3개 설정 (관리자 전용)\n"
                 "• !키워드 목록 — 키워드 목록 보기 (관리자 전용)\n"
                 "• !키워드 삭제 안녕 — 키워드 삭제 (관리자 전용)\n"
-                f"• 현재 기준 — {', '.join(MALE_GROUP_EMOJIS)} 남성 {MALE_DAILY_MIN_MESSAGES}개 / {', '.join(FEMALE_GROUP_EMOJIS)} 여성 {FEMALE_DAILY_MIN_MESSAGES}개\n\n"
+                f"• 현재 기준 — {configured_group_emoji_label()} · 남성 {MALE_DAILY_MIN_MESSAGES}개 / 여성 {FEMALE_DAILY_MIN_MESSAGES}개\n\n"
                 "📨 멘션·답장 알림: 현재 비활성화 상태예요.\n\n"
                 "👥 입퇴장 기록 (관리자 전용)\n"
                 "• !입퇴장 — 현재 대화방의 최근 입퇴장 기록\n"
@@ -775,7 +783,8 @@ async def callback(request: Request):
                     f"여성 하루 기준: {FEMALE_DAILY_MIN_MESSAGES}개\n\n"
                     "변경 명령어:\n"
                     "!소통설정 남성기준 90\n!소통설정 여성기준 70\n"
-                    "!소통설정 남성이모티콘 📹,🎬\n!소통설정 여성이모티콘 🎞️"
+                    f"!소통설정 남성이모티콘 {','.join(MALE_GROUP_EMOJIS) or '이모티콘목록'}\n"
+                    f"!소통설정 여성이모티콘 {','.join(FEMALE_GROUP_EMOJIS) or '이모티콘목록'}"
                 )
             else:
                 parts = activity_settings_argument.split(maxsplit=1)
