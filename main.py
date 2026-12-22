@@ -73,7 +73,7 @@ ROLE_EMOJIS = {
     "방장": "🔱",
     "관리자": "💫",
     "부방장": "⚜️",
-    "여자미클": "🎞️",
+    "여자": "🎞️",
     "남자미클": "📹",
     "남자노미클": "🎬",
 }
@@ -496,7 +496,7 @@ async def callback(request: Request):
                 role_permissions = json.loads(permission_row[0])
             except (TypeError, ValueError):
                 role_permissions = {}
-        caller_role = next((r for r in ("방장", "관리자", "부방장", "여자미클", "남자미클", "남자노미클") if r in matched_roles), None)
+        caller_role = next((r for r in ("방장", "관리자", "부방장", "여자", "남자미클", "남자노미클") if r in matched_roles), None)
         command_permissions = role_permissions.get(caller_role, []) if caller_role else []
         can_use_admin_command = elevated_admin or command in command_permissions
 
@@ -621,10 +621,10 @@ async def callback(request: Request):
                 "• !소통설정 — 현재 기준 확인 (관리자 전용)\n"
                 "• !소통설정 남성기준 90 — 남성 기준 변경\n"
                 "• !소통설정 여성기준 70 — 여성 기준 변경\n"
-                "• !소통설정 남성이모티콘 🔭,💫 — 남성 이모티콘 그룹 변경\n"
-                "• !소통설정 여성이모티콘 🛰️,📡 — 여성 이모티콘 그룹 변경\n"
+                "• !소통설정 남성이모티콘 📹,🎬 — 남성 이모티콘 그룹 변경\n"
+                "• !소통설정 여성이모티콘 🛰️ — 여성 이모티콘 그룹 변경\n"
                 "• !역할설정 — 역할별 이름 이모티콘 확인 (관리자 전용)\n"
-                "• !역할설정 방장 👑 — 방장 이모티콘 지정 (관리자 전용)\n"
+                "• !역할설정 방장 🔱 — 방장 이모티콘 지정 (관리자 전용)\n"
                 "• !권한설정 — 직급별 명령어 권한 확인 (방장/관리자 전용)\n"
                 "• !권한설정 부방장 경고 허용 — 부방장에게 경고 명령 허용\n"
                 "• !키워드 설정 안녕 3 — 키워드 반응 3개 설정 (관리자 전용)\n"
@@ -699,15 +699,15 @@ async def callback(request: Request):
             if not elevated_admin:
                 reply_parts.append("🔒 역할 이모티콘 설정은 관리자 전용이에요.")
             elif not parsed.role_settings_argument:
-                lines = ["👑 역할별 이름 이모티콘 설정", "━━━━━━━━━━━━━━"]
+                lines = ["🔱 역할별 이름 이모티콘 설정", "━━━━━━━━━━━━━━"]
                 lines.extend(f"• {role}: {emoji or '미설정'}" for role, emoji in ROLE_EMOJIS.items())
-                lines.append("\n설정 예시: !역할설정 방장 👑")
+                lines.append("\n설정 예시: !역할설정 방장 🔱")
                 lines.append("초기화 예시: !역할설정 방장 초기화")
                 reply_parts.append("\n".join(lines))
             else:
                 parts = parsed.role_settings_argument.split(maxsplit=1)
                 role_aliases = {
-                    "방장": "방장", "관리자": "관리자", "부방장": "부방장", "여자미클": "여자미클",
+                    "방장": "방장", "관리자": "관리자", "부방장": "부방장", "여자": "여자",
                     "남자미클": "남자미클", "남자노미클": "남자노미클",
                 }
                 role = role_aliases.get(parts[0])
@@ -739,14 +739,14 @@ async def callback(request: Request):
             if not elevated_admin:
                 reply_parts.append("🔒 권한 설정은 방장과 관리자만 변경할 수 있어요.")
             elif not permission_settings_argument:
-                lines = ["🔐 직급별 명령어 권한", "━━━━━━━━━━━━━━", "사용법: !권한설정 직급 명령어 허용|차단", "예: !권한설정 부방장 경고 허용", "예: !권한설정 남자미클 통계전체 허용", "", "설정 가능한 직급: 부방장, 여자미클, 남자미클, 남자노미클", "명령어: 통계전체, 경고, 경고주의, 소통미달, 소통설정, 키워드, 입퇴장, 데이터베이스"]
-                for role_name in ("부방장", "여자미클", "남자미클", "남자노미클"):
+                lines = ["🔐 직급별 명령어 권한", "━━━━━━━━━━━━━━", "사용법: !권한설정 직급 명령어 허용|차단", "예: !권한설정 부방장 경고 허용", "예: !권한설정 남자미클 통계전체 허용", "", "설정 가능한 직급: 부방장, 여자, 남자미클, 남자노미클", "명령어: 통계전체, 경고, 경고주의, 소통미달, 소통설정, 키워드, 입퇴장, 데이터베이스"]
+                for role_name in ("부방장", "여자", "남자미클", "남자노미클"):
                     granted = role_permissions.get(role_name, [])
                     lines.append(f"\n{role_name}: " + (", ".join(granted) if granted else "허용된 명령어 없음"))
                 reply_parts.append("\n".join(lines))
             else:
                 parts = permission_settings_argument.split()
-                role_aliases = {"부방장": "부방장", "여자미클": "여자미클", "남자미클": "남자미클", "남자노미클": "남자노미클"}
+                role_aliases = {"부방장": "부방장", "여자": "여자", "남자미클": "남자미클", "남자노미클": "남자노미클"}
                 command_aliases = {"통계전체": "stats all", "경고": "warnings", "경고주의": "warning_alerts", "소통미달": "low_activity", "소통설정": "activity_settings", "키워드": "keyword_settings", "입퇴장": "membership", "데이터베이스": "db"}
                 if len(parts) != 3 or parts[0] not in role_aliases or parts[1] not in command_aliases or parts[2] not in {"허용", "차단"}:
                     reply_parts.append("❌ 사용법: !권한설정 직급 명령어 허용|차단\n예: !권한설정 부방장 경고 허용")
@@ -772,13 +772,13 @@ async def callback(request: Request):
             elif not activity_settings_argument:
                 reply_parts.append(
                     "⚙️ 현재 소통 기준 설정\n━━━━━━━━━━━━━━\n"
-                    f"💫 남성 이모티콘: {', '.join(MALE_GROUP_EMOJIS)}\n"
+                    f"남성 이모티콘: {', '.join(MALE_GROUP_EMOJIS)}\n"
                     f"남성 하루 기준: {MALE_DAILY_MIN_MESSAGES}개\n\n"
-                    f"📡 여성 이모티콘: {', '.join(FEMALE_GROUP_EMOJIS)}\n"
+                    f"여성 이모티콘: {', '.join(FEMALE_GROUP_EMOJIS)}\n"
                     f"여성 하루 기준: {FEMALE_DAILY_MIN_MESSAGES}개\n\n"
                     "변경 명령어:\n"
                     "!소통설정 남성기준 90\n!소통설정 여성기준 70\n"
-                    "!소통설정 남성이모티콘 💫,🔭\n!소통설정 여성이모티콘 🛰️,📡"
+                    "!소통설정 남성이모티콘 📹,🎬\n!소통설정 여성이모티콘 🎞️"
                 )
             else:
                 parts = activity_settings_argument.split(maxsplit=1)
