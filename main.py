@@ -69,7 +69,7 @@ PUBLIC_BASE_URL = settings.public_base_url
 EXPORT_TTL = settings.export_ttl
 EXPORT_DIR = settings.export_dir
 ROLE_EMOJIS = {
-    # 역할 이모티콘은 코드 기본값을 두지 않고 운영자가 !역할설정으로 지정한다.
+    # 역할 이모티콘은 코드 기본값을 두지 않고 운영자가 /역할설정으로 지정한다.
     "방장": "",
     "관리자": "",
     "부방장": "",
@@ -159,7 +159,7 @@ async def init_db():
         if set(MALE_GROUP_EMOJIS) & set(FEMALE_GROUP_EMOJIS):
             raise RuntimeError(
                 "DB의 남성/여성 이모티콘 설정이 중복됩니다. "
-                "!소통설정으로 수정해 주세요."
+                "/소통설정으로 수정해 주세요."
             )
 
         if "activity_male_min" in loaded:
@@ -412,7 +412,6 @@ async def callback(request: Request):
             occurred_at = event_occurred_at(event)
             membership_payload = field(event, "joined" if membership_type == "joined" else "left")
             members = field(membership_payload, "members", default=[]) or []
-            left_names = []
             for member in members:
                 member_id = field(member, "user_id", "userId")
                 if not member_id:
@@ -424,19 +423,6 @@ async def callback(request: Request):
                 except Exception:
                     log.exception("입퇴장 이벤트를 저장하지 못했습니다.")
                     raise HTTPException(status_code=500, detail="입퇴장 기록 저장 중 오류가 발생했습니다.")
-                if inserted and membership_type == "left":
-                    name = await display_name_for(source_type, raw_chat_id, str(member_id), api)
-                    left_names.append(name or str(member_id))
-            # 입장 알림은 보내지 않고, 퇴장 알림만 해당 대화방에 전송한다.
-            if membership_type == "left" and left_names:
-                names_text = "、".join(left_names)
-                try:
-                    await api.push_message(PushMessageRequest(
-                        to=raw_chat_id,
-                        messages=[TextMessage(text=f"👋 퇴장 알림\n{names_text}님이 대화방을 나갔어요.")],
-                    ))
-                except Exception:
-                    log.exception("대화방 %s에 퇴장 알림을 전송하지 못했습니다.", chat_id)
             continue
 
         if not isinstance(event, MessageEvent):
@@ -527,7 +513,7 @@ async def callback(request: Request):
             if setup_session and not (command == "keyword_settings" and keyword_settings_argument):
                 item_type = message_type
                 item_values = {"text_content": None, "sticker_package_id": None, "sticker_id": None, "image_data": None, "content_type": None}
-                if message_type == "text" and text and text.strip() and not text.strip().startswith("!"):
+                if message_type == "text" and text and text.strip() and not text.strip().startswith("/"):
                     item_values["text_content"] = text.strip()
                 elif message_type == "sticker":
                     item_values["sticker_package_id"] = str(field(message, "package_id", "packageId", default="") or "")
@@ -612,45 +598,30 @@ async def callback(request: Request):
             reply_parts.append(
                 "📖 봇 명령어 안내\n"
                 "━━━━━━━━━━━━━━\n"
-                "• !도움말 — 명령어 목록 보기\n\n"
+                "• /도움말 — 명령어 목록 보기\n\n"
                 "📊 통계\n"
-                "• !통계 — 현재 대화방 통계\n"
-                "• !통계 대화방 — 현재 대화방 통계\n"
-                "• !통계 나 — 내 활동 기록\n"
-                "• !통계 전체 — 전체 통계 (관리자 전용)\n"
-                "• !통계 -1 — 어제 통계, !통계 -2 — 이틀 전 통계\n\n"
+                "• /통계 — 현재 대화방 통계\n"
+                "• /통계 나 — 내 활동 기록\n"
+                "• /통계 -1 — 어제 통계\n\n"
                 "⚖️ 경고 관리 (관리자 전용)\n"
-                "• !경고 @사용자 — 경고 부여\n"
-                "• !경고 취소 @사용자 — 경고 1회 취소\n"
-                "• !경고 — 현재 대화방 경고 현황\n"
-                "• !경고주의 — 경고 기준 도달 사용자 확인\n"
-                "• !소통미달 — 오늘 최소 소통량 미달 사용자 (관리자 전용)\n"
-                "• !소통미달 -1 — 어제 최소 소통량 미달 사용자\n"
-                "• !소통설정 — 현재 기준 확인 (관리자 전용)\n"
-                "• !소통설정 남성기준 90 — 남성 기준 변경\n"
-                "• !소통설정 여성기준 70 — 여성 기준 변경\n"
-                f"• !소통설정 남성이모티콘 {','.join(MALE_GROUP_EMOJIS) or '이모티콘목록'} — 남성 이모티콘 그룹 변경\n"
-                f"• !소통설정 여성이모티콘 {','.join(FEMALE_GROUP_EMOJIS) or '이모티콘목록'} — 여성 이모티콘 그룹 변경\n"
-                "• !역할설정 — 역할별 이름 이모티콘 확인 (관리자 전용)\n"
-                "• !역할설정 직급 이모티콘 — 역할별 이모티콘 지정 (관리자 전용)\n"
-                "• !권한설정 — 직급별 명령어 권한 확인 (방장/관리자 전용)\n"
-                "• !권한설정 부방장 경고 허용 — 부방장에게 경고 명령 허용\n"
-                "• !키워드 설정 안녕 3 — 키워드 반응 3개 설정 (관리자 전용)\n"
-                "• !키워드 목록 — 키워드 목록 보기 (관리자 전용)\n"
-                "• !키워드 삭제 안녕 — 키워드 삭제 (관리자 전용)\n"
+                "• /경고 @사용자 — 경고 부여 / /경고 취소 @사용자 — 경고 취소\n"
+                "• /경고 — 경고 현황 / /경고주의 — 경고 기준 도달 사용자\n"
+                "• /소통미달 — 오늘 미달 사용자 / /소통미달 -1 — 어제 미달 사용자\n"
+                "• /소통설정 — 소통 기준 및 이모티콘 설정\n"
+                "• /역할설정 — 역할별 이름 이모티콘 설정\n"
+                "• /권한설정 — 직급별 명령어 권한 설정\n"
+                "• /키워드 — 키워드 반응 설정 및 목록\n"
                 f"• 현재 기준 — {configured_group_emoji_label()} · 남성 {MALE_DAILY_MIN_MESSAGES}개 / 여성 {FEMALE_DAILY_MIN_MESSAGES}개\n\n"
-                "📨 멘션·답장 알림: 현재 비활성화 상태예요.\n\n"
                 "👥 입퇴장 기록 (관리자 전용)\n"
-                "• !입퇴장 — 현재 대화방의 최근 입퇴장 기록\n"
-                "• !입퇴장 전체 — 현재 대화방의 최근 입퇴장 기록 목록\n"
-                "• !입퇴장 사용자ID 또는 !입퇴장 @사용자 — 해당 사용자의 최초 입장 시각, 마지막 퇴장 시각 및 기록 확인\n"
-                "※ 퇴장 시에만 대화방에 알림을 보내며, 입장 알림은 보내지 않아요."
+                "• /입퇴장 — 최근 입퇴장 기록\n"
+                "• /입퇴장 전체 — 최근 기록 목록 / /입퇴장 @사용자 — 사용자별 기록\n"
+                "※ 입퇴장 알림은 전송하지 않고 기록만 저장합니다."
             )
         elif command in {"stats", "stats group", "stats day"}:
             raw_chat_id = field(source, "group_id", "groupId", "room_id", "roomId")
             offset = stats_day_offset if command == "stats day" else 0
             if offset > 365:
-                reply_parts.append("❌ 최대 365일 전까지 조회할 수 있어요.\n예: !통계 -7")
+                reply_parts.append("❌ 최대 365일 전까지 조회할 수 있어요.\n예: /통계 -7")
             else:
                 label = "현재 대화방 통계" if command != "stats day" else f"현재 대화방 {offset}일 전 통계"
                 reply_parts.append(await format_stats(
@@ -706,8 +677,8 @@ async def callback(request: Request):
             elif not parsed.role_settings_argument:
                 lines = ["역할별 이름 이모티콘 설정", "━━━━━━━━━━━━━━"]
                 lines.extend(f"• {role}: {emoji or '미설정'}" for role, emoji in ROLE_EMOJIS.items())
-                lines.append("\n설정 방법: !역할설정 직급 이모티콘")
-                lines.append("초기화 방법: !역할설정 직급 초기화")
+                lines.append("\n설정 방법: /역할설정 직급 이모티콘")
+                lines.append("초기화 방법: /역할설정 직급 초기화")
                 reply_parts.append("\n".join(lines))
             else:
                 parts = parsed.role_settings_argument.split(maxsplit=1)
@@ -718,7 +689,7 @@ async def callback(request: Request):
                 role = role_aliases.get(parts[0])
                 if not role or len(parts) != 2:
                     reply_parts.append(
-                        "❌ 형식이 올바르지 않아요. 예: !역할설정 방장 (원하는 이모티콘)\n"
+                        "❌ 형식이 올바르지 않아요. 예: /역할설정 방장 (원하는 이모티콘)\n"
                         "가능한 역할: 방장, 관리자, 부방장, 여자미클, 남자미클, 남자노미클"
                     )
                 else:
@@ -744,7 +715,7 @@ async def callback(request: Request):
             if not elevated_admin:
                 reply_parts.append("🔒 권한 설정은 방장과 관리자만 변경할 수 있어요.")
             elif not permission_settings_argument:
-                lines = ["🔐 직급별 명령어 권한", "━━━━━━━━━━━━━━", "사용법: !권한설정 직급 명령어 허용|차단", "예: !권한설정 부방장 경고 허용", "예: !권한설정 남자미클 통계전체 허용", "", "설정 가능한 직급: 부방장, 여자, 남자미클, 남자노미클", "명령어: 통계전체, 경고, 경고주의, 소통미달, 소통설정, 키워드, 입퇴장, 데이터베이스"]
+                lines = ["🔐 직급별 명령어 권한", "━━━━━━━━━━━━━━", "사용법: /권한설정 직급 명령어 허용|차단", "예: /권한설정 부방장 경고 허용", "예: /권한설정 남자미클 통계전체 허용", "", "설정 가능한 직급: 부방장, 여자, 남자미클, 남자노미클", "명령어: 통계전체, 경고, 경고주의, 소통미달, 소통설정, 키워드, 입퇴장, 데이터베이스"]
                 for role_name in ("부방장", "여자", "남자미클", "남자노미클"):
                     granted = role_permissions.get(role_name, [])
                     lines.append(f"\n{role_name}: " + (", ".join(granted) if granted else "허용된 명령어 없음"))
@@ -754,7 +725,7 @@ async def callback(request: Request):
                 role_aliases = {"부방장": "부방장", "여자": "여자", "남자미클": "남자미클", "남자노미클": "남자노미클"}
                 command_aliases = {"통계전체": "stats all", "경고": "warnings", "경고주의": "warning_alerts", "소통미달": "low_activity", "소통설정": "activity_settings", "키워드": "keyword_settings", "입퇴장": "membership", "데이터베이스": "db"}
                 if len(parts) != 3 or parts[0] not in role_aliases or parts[1] not in command_aliases or parts[2] not in {"허용", "차단"}:
-                    reply_parts.append("❌ 사용법: !권한설정 직급 명령어 허용|차단\n예: !권한설정 부방장 경고 허용")
+                    reply_parts.append("❌ 사용법: /권한설정 직급 명령어 허용|차단\n예: /권한설정 부방장 경고 허용")
                 else:
                     role_name, command_name, action = role_aliases[parts[0]], command_aliases[parts[1]], parts[2]
                     if role_name == "부방장" and owner_role is False and manager_role is False and user_id not in ADMIN_USER_IDS:
@@ -782,9 +753,9 @@ async def callback(request: Request):
                     f"여성 이모티콘: {', '.join(FEMALE_GROUP_EMOJIS)}\n"
                     f"여성 하루 기준: {FEMALE_DAILY_MIN_MESSAGES}개\n\n"
                     "변경 명령어:\n"
-                    "!소통설정 남성기준 90\n!소통설정 여성기준 70\n"
-                    f"!소통설정 남성이모티콘 {','.join(MALE_GROUP_EMOJIS) or '이모티콘목록'}\n"
-                    f"!소통설정 여성이모티콘 {','.join(FEMALE_GROUP_EMOJIS) or '이모티콘목록'}"
+                    "/소통설정 남성기준 90\n/소통설정 여성기준 70\n"
+                    f"/소통설정 남성이모티콘 {','.join(MALE_GROUP_EMOJIS) or '이모티콘목록'}\n"
+                    f"/소통설정 여성이모티콘 {','.join(FEMALE_GROUP_EMOJIS) or '이모티콘목록'}"
                 )
             else:
                 parts = activity_settings_argument.split(maxsplit=1)
@@ -797,7 +768,7 @@ async def callback(request: Request):
                     "여성이모티콘": ("activity_female_emojis", "female_emojis"),
                 }
                 if setting_key not in key_map or not value:
-                    reply_parts.append("❌ 사용법을 확인해 주세요. 예: !소통설정 남성기준 90")
+                    reply_parts.append("❌ 사용법을 확인해 주세요. 예: /소통설정 남성기준 90")
                 else:
                     metadata_key, kind = key_map[setting_key]
                     try:
@@ -840,14 +811,14 @@ async def callback(request: Request):
             else:
                 parts = keyword_settings_argument.split(maxsplit=1)
                 if not parts:
-                    reply_parts.append("사용법:\n!키워드 설정 안녕 3\n!키워드 목록\n!키워드 삭제 안녕\n!키워드 취소")
+                    reply_parts.append("사용법:\n/키워드 설정 안녕 3\n/키워드 목록\n/키워드 삭제 안녕\n/키워드 취소")
                 elif parts[0] == "설정" and len(parts) == 2 and len(parts[1].rsplit(maxsplit=1)) == 2:
                     keyword, count_text = parts[1].rsplit(maxsplit=1)
                     keyword = keyword.strip()
                     try:
                         expected = int(count_text)
-                        if not keyword or keyword.startswith("!") or len(keyword) > 100:
-                            raise ValueError("키워드는 1~100자이며 !로 시작할 수 없어요.")
+                        if not keyword or keyword.startswith("/") or len(keyword) > 100:
+                            raise ValueError("키워드는 1~100자이며 /로 시작할 수 없어요.")
                         if not 1 <= expected <= 5:
                             raise ValueError("반응 개수는 1~5 사이여야 해요.")
                         async with db_connect() as db:
@@ -855,7 +826,7 @@ async def callback(request: Request):
                             await db.execute("DELETE FROM keyword_setup_items WHERE chat_id=? AND admin_user_id=?", (chat_id, user_id))
                             await db.execute("INSERT INTO keyword_setup_sessions(chat_id,admin_user_id,keyword,expected_count,created_at) VALUES(?,?,?,?,?) ON CONFLICT(chat_id,admin_user_id) DO UPDATE SET keyword=excluded.keyword, expected_count=excluded.expected_count, created_at=excluded.created_at", (chat_id, user_id, keyword, expected, iso_now()))
                             await db.commit()
-                        reply_parts.append(f"🛠️ 키워드 '{keyword}' 설정을 시작해요.\n반응 메시지 {expected}개를 차례대로 보내 주세요. 텍스트·사진·LINE 스티커를 지원해요.\n설정 취소: !키워드 취소")
+                        reply_parts.append(f"🛠️ 키워드 '{keyword}' 설정을 시작해요.\n반응 메시지 {expected}개를 차례대로 보내 주세요. 텍스트·사진·LINE 스티커를 지원해요.\n설정 취소: /키워드 취소")
                     except ValueError as exc:
                         reply_parts.append(f"❌ {exc}")
                 elif parts[0] == "삭제" and len(parts) == 2:
@@ -870,12 +841,12 @@ async def callback(request: Request):
                         rows = await (await db.execute("SELECT r.keyword, COUNT(i.id) AS item_count FROM keyword_reactions r LEFT JOIN keyword_reaction_items i ON i.chat_id=r.chat_id AND i.keyword=r.keyword WHERE r.chat_id=? GROUP BY r.keyword ORDER BY r.keyword", (chat_id,))).fetchall()
                     reply_parts.append("📚 등록된 키워드\n" + ("\n".join(f"• {row['keyword']} ({row['item_count']}개)" for row in rows) if rows else "등록된 키워드가 없어요."))
                 else:
-                    reply_parts.append("❌ 사용법: !키워드 설정 (키워드) (1~5) / !키워드 목록 / !키워드 삭제 (키워드) / !키워드 취소")
+                    reply_parts.append("❌ 사용법: /키워드 설정 (키워드) (1~5) / /키워드 목록 / /키워드 삭제 (키워드) / /키워드 취소")
         elif command == "low_activity":
             if not can_use_admin_command:
                 reply_parts.append("🔒 소통량 관리 명령어는 관리자만 사용할 수 있어요.")
             elif low_activity_offset > 365:
-                reply_parts.append("❌ 최대 365일 전까지 조회할 수 있어요.\n예: !소통미달 -7")
+                reply_parts.append("❌ 최대 365일 전까지 조회할 수 있어요.\n예: /소통미달 -7")
             else:
                 selected_date, rows = await low_activity_users(chat_id, low_activity_offset)
                 raw_chat_id = field(source, "group_id", "groupId", "room_id", "roomId")
@@ -930,7 +901,7 @@ async def callback(request: Request):
         elif command == "warnings":
             if not can_use_admin_command:
                 reply_parts.append("🔒 경고 관리 명령어는 관리자만 사용할 수 있어요.")
-            elif stripped == "!경고":
+            elif stripped == "/경고":
                 async with db_connect() as db:
                     rows = await (await db.execute(
                         """SELECT target_id, COUNT(*) AS n FROM moderation_warnings
@@ -949,10 +920,10 @@ async def callback(request: Request):
                         lines.append(f"• {name or row['target_id']} — {count}회{marker}")
                     reply_parts.append("\n".join(lines))
             else:
-                cancel = bool(re.match(r"^!경고\s+취소(?:\s|$)", stripped))
+                cancel = bool(re.match(r"^/경고\s+취소(?:\s|$)", stripped))
                 targets_for_warning = [target for target in targets if target != user_id]
                 if len(targets_for_warning) != 1:
-                    reply_parts.append("사용법: !경고 @사용자 또는 !경고 취소 @사용자\n대상 사용자를 LINE 멘션으로 지정해 주세요.")
+                    reply_parts.append("사용법: /경고 @사용자 또는 /경고 취소 @사용자\n대상 사용자를 LINE 멘션으로 지정해 주세요.")
                 else:
                     target_id = targets_for_warning[0]
                     if cancel:
@@ -986,13 +957,13 @@ async def callback(request: Request):
             if not can_use_admin_command:
                 reply_parts.append("🔒 입퇴장 기록은 관리자만 조회할 수 있어요.")
             else:
-                match = re.fullmatch(r"!입퇴장(?:\s+(.+))?", stripped)
+                match = re.fullmatch(r"/입퇴장(?:\s+(.+))?", stripped)
                 argument = (match.group(1).strip() if match and match.group(1) else "")
                 raw_chat_id = field(source, "group_id", "groupId", "room_id", "roomId")
-                # !입퇴장 @사용자 형태를 지원한다. LINE의 mention 메타데이터에서
+                # /입퇴장 @사용자 형태를 지원한다. LINE의 mention 메타데이터에서
                 # 실제 user_id를 가져오므로 표시 이름이나 텍스트의 @문자에 의존하지 않는다.
                 if targets and len(targets) > 1 and argument and argument != "전체":
-                    reply_parts.append("한 번에 한 명만 멘션해 주세요. 예: !입퇴장 @사용자")
+                    reply_parts.append("한 번에 한 명만 멘션해 주세요. 예: /입퇴장 @사용자")
                 else:
                     if targets and argument and argument != "전체":
                         target_id = targets[0]
@@ -1016,7 +987,7 @@ async def callback(request: Request):
                             label = "입장" if row["event_type"] == "joined" else "퇴장"
                             lines.append(f"• {format_datetime(row['occurred_at'])} — {label} — {member_name or member_id}\n  ID: {member_id}")
                     if not target_id:
-                        lines.append("\n특정 사용자 조회: !입퇴장 사용자ID 또는 !입퇴장 @사용자")
+                        lines.append("\n특정 사용자 조회: /입퇴장 사용자ID 또는 /입퇴장 @사용자")
                     reply_parts.append("\n".join(lines)[:MAX_REPLY_CHARS])
         elif command == "db":
             if not can_use_admin_command:
@@ -1039,7 +1010,7 @@ async def callback(request: Request):
                         "문제가 계속되면 관리자에게 문의해 주세요."
                     )
 
-        if not stripped.startswith("!"):
+        if not stripped.startswith("/"):
             async with db_connect() as db:
                 reaction = await (await db.execute(
                     "SELECT keyword FROM keyword_reactions WHERE chat_id=? AND keyword=?", (chat_id, stripped)
@@ -1066,11 +1037,11 @@ async def callback(request: Request):
                     await api.reply_message(ReplyMessageRequest(reply_token=event.reply_token, messages=outgoing[:5]))
                     continue
 
-        if ECHO_MESSAGES and not stripped.startswith("!"):
+        if ECHO_MESSAGES and not stripped.startswith("/"):
             reply_parts.insert(0, text)
 
         # On any ordinary user message, include a limited batch of pending mentions.
-        if MENTION_NOTIFICATIONS_ENABLED and user_id and not stripped.startswith("!"):
+        if MENTION_NOTIFICATIONS_ENABLED and user_id and not stripped.startswith("/"):
             token, rows = await claim_pending_mentions(chat_id, user_id, MENTION_BATCH_LIMIT)
             if rows:
                 claim = (token, [r["id"] for r in rows])
