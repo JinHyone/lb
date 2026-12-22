@@ -12,3 +12,5 @@ def create_line_clients(access_token: str):
 async def close_line_client(client) -> None:
     if client is not None:
         await client.close()
+
+# 앙
