@@ -49,6 +49,7 @@ class Settings:
     timezone: str
     retention_days: int
     mention_batch_limit: int
+    mention_notifications_enabled: bool
     male_group_emojis: tuple[str, ...]
     female_group_emojis: tuple[str, ...]
     male_daily_min_messages: int
@@ -91,6 +92,7 @@ class Settings:
             timezone=timezone_name,
             retention_days=_int_env("RETENTION_DAYS", 180, minimum=0),
             mention_batch_limit=_int_env("MENTION_BATCH_LIMIT", 5, minimum=1, maximum=20),
+            mention_notifications_enabled=_bool_env("MENTION_NOTIFICATIONS_ENABLED", False),
             male_group_emojis=male_emojis,
             female_group_emojis=female_emojis,
             male_daily_min_messages=_int_env("MALE_DAILY_MIN_MESSAGES", 80, minimum=1),

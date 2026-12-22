@@ -43,7 +43,7 @@ async def record_event(
                    VALUES(?,?,?,?,?,?,?)""",
                 (event_id, line_message_id, user_id, chat_id, message_type, message_text, now),
             )
-            if message_type == "text" and user_id and message_text:
+            if settings.mention_notifications_enabled and message_type == "text" and user_id and message_text:
                 # 개인 멘션
                 for target_id in targets:
                     if target_id == user_id:

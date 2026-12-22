@@ -23,9 +23,7 @@ from linebot.v3.messaging import (
     TextMessage,
     ImageMessage,
     StickerMessage,
-    FlexMessage,
 )
-from linebot.v3.messaging.models import FlexContainer
 from linebot.v3.webhook import WebhookParser
 from linebot.v3.webhooks import MessageEvent
 
@@ -60,6 +58,7 @@ ECHO_MESSAGES = settings.echo_messages
 TIMEZONE_NAME = settings.timezone
 RETENTION_DAYS = settings.retention_days
 MENTION_BATCH_LIMIT = settings.mention_batch_limit
+MENTION_NOTIFICATIONS_ENABLED = settings.mention_notifications_enabled
 MALE_GROUP_EMOJIS = settings.male_group_emojis
 FEMALE_GROUP_EMOJIS = settings.female_group_emojis
 MALE_DAILY_MIN_MESSAGES = settings.male_daily_min_messages
@@ -70,12 +69,13 @@ PUBLIC_BASE_URL = settings.public_base_url
 EXPORT_TTL = settings.export_ttl
 EXPORT_DIR = settings.export_dir
 ROLE_EMOJIS = {
-    "방장": "🔱",
-    "관리자": "💫",
-    "부방장": "⚜️",
-    "여자": "🎞️",
-    "남자미클": "📹",
-    "남자노미클": "🎬",
+    # 역할 이모티콘은 코드 기본값을 두지 않고 운영자가 !역할설정으로 지정한다.
+    "방장": "",
+    "관리자": "",
+    "부방장": "",
+    "여자": "",
+    "남자미클": "",
+    "남자노미클": "",
 }
 
 logging.basicConfig(
@@ -624,17 +624,14 @@ async def callback(request: Request):
                 "• !소통설정 남성이모티콘 📹,🎬 — 남성 이모티콘 그룹 변경\n"
                 "• !소통설정 여성이모티콘 🛰️ — 여성 이모티콘 그룹 변경\n"
                 "• !역할설정 — 역할별 이름 이모티콘 확인 (관리자 전용)\n"
-                "• !역할설정 방장 🔱 — 방장 이모티콘 지정 (관리자 전용)\n"
+                "• !역할설정 직급 이모티콘 — 역할별 이모티콘 지정 (관리자 전용)\n"
                 "• !권한설정 — 직급별 명령어 권한 확인 (방장/관리자 전용)\n"
                 "• !권한설정 부방장 경고 허용 — 부방장에게 경고 명령 허용\n"
                 "• !키워드 설정 안녕 3 — 키워드 반응 3개 설정 (관리자 전용)\n"
                 "• !키워드 목록 — 키워드 목록 보기 (관리자 전용)\n"
                 "• !키워드 삭제 안녕 — 키워드 삭제 (관리자 전용)\n"
                 f"• 현재 기준 — {', '.join(MALE_GROUP_EMOJIS)} 남성 {MALE_DAILY_MIN_MESSAGES}개 / {', '.join(FEMALE_GROUP_EMOJIS)} 여성 {FEMALE_DAILY_MIN_MESSAGES}개\n\n"
-                "📨 멘션·답장 알림\n"
-                "• 나를 멘션하거나 내 메시지에 답장하면, 내가 다음에 일반 채팅을 입력할 때 알림 내용이 자동으로 표시돼요.\n"
-                "• !멘션 — 자동 표시를 기다리지 않고 새 멘션·답장·전체 멘션 기록 확인\n"
-                "※ 명령어(!로 시작하는 메시지)는 자동 알림 표시를 실행하지 않아요.\n\n"
+                "📨 멘션·답장 알림: 현재 비활성화 상태예요.\n\n"
                 "👥 입퇴장 기록 (관리자 전용)\n"
                 "• !입퇴장 — 현재 대화방의 최근 입퇴장 기록\n"
                 "• !입퇴장 전체 — 현재 대화방의 최근 입퇴장 기록 목록\n"
@@ -699,10 +696,10 @@ async def callback(request: Request):
             if not elevated_admin:
                 reply_parts.append("🔒 역할 이모티콘 설정은 관리자 전용이에요.")
             elif not parsed.role_settings_argument:
-                lines = ["🔱 역할별 이름 이모티콘 설정", "━━━━━━━━━━━━━━"]
+                lines = ["역할별 이름 이모티콘 설정", "━━━━━━━━━━━━━━"]
                 lines.extend(f"• {role}: {emoji or '미설정'}" for role, emoji in ROLE_EMOJIS.items())
-                lines.append("\n설정 예시: !역할설정 방장 🔱")
-                lines.append("초기화 예시: !역할설정 방장 초기화")
+                lines.append("\n설정 방법: !역할설정 직급 이모티콘")
+                lines.append("초기화 방법: !역할설정 직급 초기화")
                 reply_parts.append("\n".join(lines))
             else:
                 parts = parsed.role_settings_argument.split(maxsplit=1)
@@ -713,7 +710,7 @@ async def callback(request: Request):
                 role = role_aliases.get(parts[0])
                 if not role or len(parts) != 2:
                     reply_parts.append(
-                        "❌ 형식이 올바르지 않아요. 예: !역할설정 방장 👑\n"
+                        "❌ 형식이 올바르지 않아요. 예: !역할설정 방장 (원하는 이모티콘)\n"
                         "가능한 역할: 방장, 관리자, 부방장, 여자미클, 남자미클, 남자노미클"
                     )
                 else:
@@ -1064,7 +1061,7 @@ async def callback(request: Request):
             reply_parts.insert(0, text)
 
         # On any ordinary user message, include a limited batch of pending mentions.
-        if user_id and not stripped.startswith("!"):
+        if MENTION_NOTIFICATIONS_ENABLED and user_id and not stripped.startswith("!"):
             token, rows = await claim_pending_mentions(chat_id, user_id, MENTION_BATCH_LIMIT)
             if rows:
                 claim = (token, [r["id"] for r in rows])
@@ -1089,30 +1086,8 @@ async def callback(request: Request):
             continue
         reply_text = "\n\n".join(reply_parts)[:MAX_REPLY_CHARS]
         try:
-            # Short replies use a compact dark-accent Flex card; long replies retain
-            # LINE text messages to avoid Flex component limits and preserve content.
-            if len(reply_text) <= 1800:
-                title, _, body = reply_text.partition("\n")
-                flex_contents = FlexContainer.from_dict({
-                    "type": "bubble",
-                    "size": "giga",
-                    "body": {
-                        "type": "box",
-                        "layout": "vertical",
-                        "spacing": "md",
-                        "backgroundColor": "#151B2B",
-                        "paddingAll": "20px",
-                        "contents": [
-                            {"type": "text", "text": title[:120], "weight": "bold", "size": "lg", "color": "#F4F7FF", "wrap": True},
-                            {"type": "separator", "color": "#303A52"},
-                            {"type": "text", "text": body or title, "size": "sm", "color": "#C5CEE0", "wrap": True}
-                        ]
-                    },
-                    "styles": {"body": {"backgroundColor": "#151B2B"}}
-                })
-                outgoing_message = FlexMessage(alt_text=reply_text[:400], contents=flex_contents)
-            else:
-                outgoing_message = TextMessage(text=reply_text)
+            # 모든 응답은 별도 카드/창 없이 일반 LINE 채팅 텍스트로 전송한다.
+            outgoing_message = TextMessage(text=reply_text)
             await api.reply_message(ReplyMessageRequest(
                 reply_token=event.reply_token,
                 messages=[outgoing_message],

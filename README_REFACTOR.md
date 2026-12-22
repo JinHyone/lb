@@ -47,14 +47,19 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 
 단위 테스트는 외부 LINE API와 실제 PostgreSQL을 호출하지 않는다. 실제 배포 후 `/`와 `/health/db`를 확인하고 테스트 대화방에서 주요 명령어를 점검한다.
 
-## 디자인 리팩토링 (Dark Control Center)
+## 관리자 대시보드
 
 - `GET /` : 반응형 다크 테마 관리자 대시보드
 - `GET /health` : 서비스 상태 확인용 JSON 엔드포인트
 - `GET /api/dashboard/summary` : 운영 지표 API (`X-Admin-Token` 필요)
 - `POST /admin/cleanup` : 보존 기간이 지난 상세 기록 정리 (`X-Admin-Token` 필요)
-- 짧은 LINE 봇 응답은 다크 컬러 Flex Message 카드로 표시하고, 긴 응답은 기존 텍스트 메시지로 전송합니다.
+- LINE 봇의 모든 명령어 응답은 별도 카드(Flex Message) 없이 일반 채팅 텍스트로 전송합니다.
 
 대시보드의 운영 지표와 데이터 정리 기능을 사용하려면 Render 환경변수 `ADMIN_API_TOKEN`에 충분히 긴 임의의 비밀 토큰을 설정하세요. 이 값은 브라우저 localStorage/cookie에 저장하지 않고 페이지가 열린 동안 메모리에서만 사용합니다. 기존 `ADMIN_USER_IDS`는 LINE 관리자 명령어 권한에 계속 사용됩니다.
 
 기존 LINE webhook 경로(`/callback`), 키워드 이미지 경로(`/keyword-media/{media_key}`), 데이터 내보내기 경로(`/exports/{token}`), DB 스키마는 변경하지 않았습니다.
+
+
+## 역할 이모티콘 설정
+
+역할 이모티콘은 코드에 기본값으로 고정하지 않습니다. 방장/관리자는 `!역할설정`으로 현재 설정을 확인하고 `!역할설정 직급 이모티콘`으로 원하는 이모티콘을 지정할 수 있습니다. `!역할설정 직급 초기화`로 제거할 수 있으며, 설정은 PostgreSQL의 `bot_metadata`에 저장됩니다.
