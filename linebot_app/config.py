@@ -108,7 +108,7 @@ class Settings:
             db_pool_max=pool_max,
             db_command_timeout=_int_env("DB_COMMAND_TIMEOUT", 30, minimum=1),
             cleanup_interval_seconds=_int_env("CLEANUP_INTERVAL_SECONDS", 86400, minimum=60),
-            profile_cache_ttl_hours=_int_env("PROFILE_CACHE_TTL_HOURS", 24, minimum=1),
+            profile_cache_ttl_hours=_int_env("PROFILE_CACHE_TTL_HOURS", 1, minimum=1),
             admin_api_token=os.getenv("ADMIN_API_TOKEN", ""),
         )
 

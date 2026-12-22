@@ -240,7 +240,7 @@ async def format_stats(title, stats, source_type=None, chat_raw_id=None, api=Non
             user_id = row["user_id"]
             name = None
             if api is not None:
-                name = await display_name_for(source_type or "user", chat_raw_id, user_id, api)
+                name = await display_name_for(source_type or "user", chat_raw_id, user_id, api, force_refresh=True)
             medal = medals[i] if i < len(medals) else f"{i + 1}."
             lines.append(f"{medal} {name or user_id}  ·  {row['count']:,}개")
     return "\n".join(lines)
@@ -250,8 +250,10 @@ async def format_stats(title, stats, source_type=None, chat_raw_id=None, api=Non
 
 
 
-async def display_name_for(source_type: str, chat_raw_id: str | None, user_id: str | None, api):
-    """Return a cached display name, refreshing it at most once per day when possible."""
+async def display_name_for(
+    source_type: str, chat_raw_id: str | None, user_id: str | None, api, *, force_refresh: bool = False
+):
+    """Return the current LINE display name, optionally bypassing the local cache."""
     if not user_id:
         return None
 
@@ -261,7 +263,7 @@ async def display_name_for(source_type: str, chat_raw_id: str | None, user_id: s
             "SELECT display_name, display_name_updated_at FROM users WHERE user_id=?",
             (user_id,),
         )).fetchone()
-    if cached and cached["display_name"] and cached["display_name_updated_at"]:
+    if not force_refresh and cached and cached["display_name"] and cached["display_name_updated_at"]:
         try:
             updated_at = datetime.fromisoformat(cached["display_name_updated_at"])
             if updated_at.tzinfo is None:
@@ -647,7 +649,7 @@ async def callback(request: Request):
                     )).fetchone()
 
                 target_name = await display_name_for(
-                    source_type, raw_chat_id, target_id, api
+                    source_type, raw_chat_id, target_id, api, force_refresh=True
                 )
                 total_count = int(row["total_count"] or 0)
                 today_count = int(row["today_count"] or 0)
