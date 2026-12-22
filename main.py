@@ -1271,3 +1271,5 @@ async def admin_cleanup(request: Request):
         raise HTTPException(status_code=403, detail="관리자 인증에 실패했습니다.")
     await cleanup_old_data()
     return {"status": "ok", "retention_days": RETENTION_DAYS}
+
+# 앙
