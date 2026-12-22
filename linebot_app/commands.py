@@ -23,6 +23,8 @@ COMMAND_ALIASES = {
     "!경고주의": "warning_alerts",
     "!소통미달": "low_activity",
     "!소통설정": "activity_settings",
+    "!역할설정": "role_settings",
+    "!권한설정": "permission_settings",
     "!키워드": "keyword_settings",
     "!입퇴장": "membership",
 }
@@ -35,6 +37,8 @@ class ParsedCommand:
     low_activity_offset: int = 0
     activity_settings_argument: str = ""
     keyword_settings_argument: str = ""
+    role_settings_argument: str = ""
+    permission_settings_argument: str = ""
 
 
 def parse_command(text: str) -> ParsedCommand:
@@ -67,6 +71,20 @@ def parse_command(text: str) -> ParsedCommand:
     if activity_settings_match:
         command = "activity_settings"
 
+    role_settings_match = re.fullmatch(r"!역할설정(?:\s+(.+))?", text)
+    role_settings_argument = (
+        role_settings_match.group(1).strip()
+        if role_settings_match and role_settings_match.group(1)
+        else ""
+    )
+    if role_settings_match:
+        command = "role_settings"
+
+    permission_settings_match = re.fullmatch(r"!권한설정(?:\s+(.+))?", text)
+    permission_settings_argument = (permission_settings_match.group(1).strip() if permission_settings_match and permission_settings_match.group(1) else "")
+    if permission_settings_match:
+        command = "permission_settings"
+
     keyword_settings_match = re.fullmatch(r"!키워드(?:\s+(.+))?", text)
     keyword_settings_argument = (
         keyword_settings_match.group(1).strip()
@@ -82,4 +100,6 @@ def parse_command(text: str) -> ParsedCommand:
         low_activity_offset=low_activity_offset,
         activity_settings_argument=activity_settings_argument,
         keyword_settings_argument=keyword_settings_argument,
+        role_settings_argument=role_settings_argument,
+        permission_settings_argument=permission_settings_argument,
     )

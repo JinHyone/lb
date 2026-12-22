@@ -16,6 +16,16 @@ class CommandParsingTests(unittest.TestCase):
     def test_membership_argument_is_still_recognized(self):
         self.assertEqual(parse_command("!입퇴장 전체").name, "membership")
 
+    def test_role_settings_argument_is_preserved(self):
+        command = parse_command("!역할설정 방장 👑")
+        self.assertEqual(command.name, "role_settings")
+        self.assertEqual(command.role_settings_argument, "방장 👑")
+
+    def test_permission_settings_argument_is_preserved(self):
+        command = parse_command("!권한설정 부방장 경고 허용")
+        self.assertEqual(command.name, "permission_settings")
+        self.assertEqual(command.permission_settings_argument, "부방장 경고 허용")
+
     def test_keyword_argument_is_preserved(self):
         command = parse_command("!키워드 설정 안녕 3")
         self.assertEqual(command.name, "keyword_settings")

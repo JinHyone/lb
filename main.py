@@ -69,6 +69,14 @@ MAX_REPLY_CHARS = settings.max_reply_chars
 PUBLIC_BASE_URL = settings.public_base_url
 EXPORT_TTL = settings.export_ttl
 EXPORT_DIR = settings.export_dir
+ROLE_EMOJIS = {
+    "방장": "🔱",
+    "관리자": "💫",
+    "부방장": "⚜️",
+    "여자미클": "🎞️",
+    "남자미클": "📹",
+    "남자노미클": "🎬",
+}
 
 logging.basicConfig(
     level=settings.log_level,
@@ -125,7 +133,7 @@ def minimum_messages_for_name(display_name: str | None) -> int | None:
 async def init_db():
     """Initialize PostgreSQL and restore persisted activity settings."""
     global MALE_GROUP_EMOJIS, FEMALE_GROUP_EMOJIS
-    global MALE_DAILY_MIN_MESSAGES, FEMALE_DAILY_MIN_MESSAGES
+    global MALE_DAILY_MIN_MESSAGES, FEMALE_DAILY_MIN_MESSAGES, ROLE_EMOJIS
 
     try:
         loaded = await database.initialize_database()
@@ -156,7 +164,13 @@ async def init_db():
                 1, int(loaded["activity_female_min"])
             )
 
+        for role_name in ROLE_EMOJIS:
+            key = f"role_emoji_{role_name}"
+            if key in loaded:
+                ROLE_EMOJIS[role_name] = loaded[key]
+
         defaults = {
+            **{f"role_emoji_{name}": emoji for name, emoji in ROLE_EMOJIS.items()},
             "activity_male_emojis": json.dumps(
                 list(MALE_GROUP_EMOJIS), ensure_ascii=False
             ),
@@ -446,7 +460,18 @@ async def callback(request: Request):
         stripped = text.strip() if text else ""
         reply_parts: list[str] = []
         claim = None
-        is_admin = bool(user_id and user_id in ADMIN_USER_IDS)
+        raw_chat_id = field(source, "group_id", "groupId", "room_id", "roomId")
+        sender_display_name = await display_name_for(
+            source_type, raw_chat_id, user_id, api
+        ) if user_id else None
+        matched_roles = [
+            role for role, emoji in ROLE_EMOJIS.items()
+            if emoji and emoji in (sender_display_name or "")
+        ]
+        # 기존 ADMIN_USER_IDS 권한은 유지하고, 이름 이모티콘으로 방장/관리자를 추가 판별한다.
+        is_admin = bool(
+            user_id and user_id in ADMIN_USER_IDS
+        ) or any(role in {"방장", "관리자"} for role in matched_roles)
 
         parsed = parse_command(stripped)
         command = parsed.name
@@ -454,10 +479,30 @@ async def callback(request: Request):
         low_activity_offset = parsed.low_activity_offset
         activity_settings_argument = parsed.activity_settings_argument
         keyword_settings_argument = parsed.keyword_settings_argument
+        permission_settings_argument = parsed.permission_settings_argument
+
+        # 방장/관리자는 상위 운영자이며, 부방장 및 일반 역할의 명령 권한은
+        # bot_metadata의 role_permissions JSON 설정으로 개별 제어한다.
+        owner_role = "방장" in matched_roles
+        manager_role = "관리자" in matched_roles
+        elevated_admin = bool(user_id and user_id in ADMIN_USER_IDS) or owner_role or manager_role
+        role_permissions = {}
+        async with db_connect() as db:
+            permission_row = await (await db.execute(
+                "SELECT value FROM bot_metadata WHERE key=?", ("role_permissions",)
+            )).fetchone()
+        if permission_row and permission_row[0]:
+            try:
+                role_permissions = json.loads(permission_row[0])
+            except (TypeError, ValueError):
+                role_permissions = {}
+        caller_role = next((r for r in ("방장", "관리자", "부방장", "여자미클", "남자미클", "남자노미클") if r in matched_roles), None)
+        command_permissions = role_permissions.get(caller_role, []) if caller_role else []
+        can_use_admin_command = elevated_admin or command in command_permissions
 
         # 키워드 반응 설정의 대기 세션은 관리자/대화방 단위로 저장되어 재시작 후에도 이어진다.
         # 취소 명령은 대기 중에도 우선 처리한다.
-        if is_admin and command == "keyword_settings" and keyword_settings_argument.casefold() == "취소":
+        if can_use_admin_command and command == "keyword_settings" and keyword_settings_argument.casefold() == "취소":
             async with db_connect() as db:
                 await db.execute("DELETE FROM keyword_setup_sessions WHERE chat_id=? AND admin_user_id=?", (chat_id, user_id))
                 await db.execute("DELETE FROM keyword_setup_items WHERE chat_id=? AND admin_user_id=?", (chat_id, user_id))
@@ -465,7 +510,7 @@ async def callback(request: Request):
             await api.reply_message(ReplyMessageRequest(reply_token=event.reply_token, messages=[TextMessage(text="키워드 설정을 취소했어요.")]))
             continue
 
-        if is_admin:
+        if can_use_admin_command:
             async with db_connect() as db:
                 setup_session = await (await db.execute(
                     "SELECT keyword, expected_count FROM keyword_setup_sessions WHERE chat_id=? AND admin_user_id=?",
@@ -578,6 +623,10 @@ async def callback(request: Request):
                 "• !소통설정 여성기준 70 — 여성 기준 변경\n"
                 "• !소통설정 남성이모티콘 🔭,💫 — 남성 이모티콘 그룹 변경\n"
                 "• !소통설정 여성이모티콘 🛰️,📡 — 여성 이모티콘 그룹 변경\n"
+                "• !역할설정 — 역할별 이름 이모티콘 확인 (관리자 전용)\n"
+                "• !역할설정 방장 👑 — 방장 이모티콘 지정 (관리자 전용)\n"
+                "• !권한설정 — 직급별 명령어 권한 확인 (방장/관리자 전용)\n"
+                "• !권한설정 부방장 경고 허용 — 부방장에게 경고 명령 허용\n"
                 "• !키워드 설정 안녕 3 — 키워드 반응 3개 설정 (관리자 전용)\n"
                 "• !키워드 목록 — 키워드 목록 보기 (관리자 전용)\n"
                 "• !키워드 삭제 안녕 — 키워드 삭제 (관리자 전용)\n"
@@ -603,7 +652,7 @@ async def callback(request: Request):
                     label, await statistics(chat_id, offset), source_type, raw_chat_id, api
                 ))
         elif command == "stats all":
-            if is_admin:
+            if can_use_admin_command:
                 reply_parts.append(await format_stats("전체 통계", await statistics(), "user", None, api))
             else:
                 reply_parts.append("🔒 관리자 전용 명령어예요.\n이 기능은 관리자만 사용할 수 있어요.")
@@ -646,8 +695,79 @@ async def callback(request: Request):
                     claim = (token, [r["id"] for r in rows])
                 else:
                     reply_parts.append("📭 현재 대화방에서 새로 확인할 멘션이나 답장이 없어요.")
+        elif command == "role_settings":
+            if not elevated_admin:
+                reply_parts.append("🔒 역할 이모티콘 설정은 관리자 전용이에요.")
+            elif not parsed.role_settings_argument:
+                lines = ["👑 역할별 이름 이모티콘 설정", "━━━━━━━━━━━━━━"]
+                lines.extend(f"• {role}: {emoji or '미설정'}" for role, emoji in ROLE_EMOJIS.items())
+                lines.append("\n설정 예시: !역할설정 방장 👑")
+                lines.append("초기화 예시: !역할설정 방장 초기화")
+                reply_parts.append("\n".join(lines))
+            else:
+                parts = parsed.role_settings_argument.split(maxsplit=1)
+                role_aliases = {
+                    "방장": "방장", "관리자": "관리자", "부방장": "부방장", "여자미클": "여자미클",
+                    "남자미클": "남자미클", "남자노미클": "남자노미클",
+                }
+                role = role_aliases.get(parts[0])
+                if not role or len(parts) != 2:
+                    reply_parts.append(
+                        "❌ 형식이 올바르지 않아요. 예: !역할설정 방장 👑\n"
+                        "가능한 역할: 방장, 관리자, 부방장, 여자미클, 남자미클, 남자노미클"
+                    )
+                else:
+                    emoji = "" if parts[1].strip() == "초기화" else parts[1].strip()
+                    if len(emoji) > 16 or any(ch.isspace() for ch in emoji):
+                        reply_parts.append("❌ 이모티콘 하나를 공백 없이 입력해 주세요.")
+                    elif emoji and any(other != role and value == emoji for other, value in ROLE_EMOJIS.items()):
+                        reply_parts.append("❌ 같은 이모티콘을 여러 역할에 지정할 수 없어요.")
+                    else:
+                        async with db_connect() as db:
+                            await db.execute(
+                                "INSERT INTO bot_metadata(key,value) VALUES(?,?) "
+                                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                                (f"role_emoji_{role}", emoji),
+                            )
+                            await db.commit()
+                        ROLE_EMOJIS[role] = emoji
+                        reply_parts.append(
+                            f"✅ {role} 역할 이모티콘을 {emoji or '미설정'}(으)로 저장했어요."
+                            + ("\n이 변경은 저장된 프로필 이름이 갱신된 뒤 권한 판정에 반영돼요." if role in {"방장", "관리자"} else "")
+                        )
+        elif command == "permission_settings":
+            if not elevated_admin:
+                reply_parts.append("🔒 권한 설정은 방장과 관리자만 변경할 수 있어요.")
+            elif not permission_settings_argument:
+                lines = ["🔐 직급별 명령어 권한", "━━━━━━━━━━━━━━", "사용법: !권한설정 직급 명령어 허용|차단", "예: !권한설정 부방장 경고 허용", "예: !권한설정 남자미클 통계전체 허용", "", "설정 가능한 직급: 부방장, 여자미클, 남자미클, 남자노미클", "명령어: 통계전체, 경고, 경고주의, 소통미달, 소통설정, 키워드, 입퇴장, 데이터베이스"]
+                for role_name in ("부방장", "여자미클", "남자미클", "남자노미클"):
+                    granted = role_permissions.get(role_name, [])
+                    lines.append(f"\n{role_name}: " + (", ".join(granted) if granted else "허용된 명령어 없음"))
+                reply_parts.append("\n".join(lines))
+            else:
+                parts = permission_settings_argument.split()
+                role_aliases = {"부방장": "부방장", "여자미클": "여자미클", "남자미클": "남자미클", "남자노미클": "남자노미클"}
+                command_aliases = {"통계전체": "stats all", "경고": "warnings", "경고주의": "warning_alerts", "소통미달": "low_activity", "소통설정": "activity_settings", "키워드": "keyword_settings", "입퇴장": "membership", "데이터베이스": "db"}
+                if len(parts) != 3 or parts[0] not in role_aliases or parts[1] not in command_aliases or parts[2] not in {"허용", "차단"}:
+                    reply_parts.append("❌ 사용법: !권한설정 직급 명령어 허용|차단\n예: !권한설정 부방장 경고 허용")
+                else:
+                    role_name, command_name, action = role_aliases[parts[0]], command_aliases[parts[1]], parts[2]
+                    if role_name == "부방장" and owner_role is False and manager_role is False and user_id not in ADMIN_USER_IDS:
+                        reply_parts.append("🔒 권한이 없어요.")
+                    else:
+                        granted = set(role_permissions.get(role_name, []))
+                        if action == "허용": granted.add(command_name)
+                        else: granted.discard(command_name)
+                        role_permissions[role_name] = sorted(granted)
+                        async with db_connect() as db:
+                            await db.execute(
+                                "INSERT INTO bot_metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                                ("role_permissions", json.dumps(role_permissions, ensure_ascii=False)),
+                            )
+                            await db.commit()
+                        reply_parts.append(f"✅ {role_name} 직급의 '{parts[1]}' 명령어를 {action}했어요.")
         elif command == "activity_settings":
-            if not is_admin:
+            if not can_use_admin_command:
                 reply_parts.append("🔒 소통 기준 설정은 관리자만 사용할 수 있어요.")
             elif not activity_settings_argument:
                 reply_parts.append(
@@ -709,7 +829,7 @@ async def callback(request: Request):
                         log.exception("소통 설정 저장 실패")
                         reply_parts.append("❌ 설정 저장에 실패했어요. 데이터베이스 연결을 확인해 주세요.")
         elif command == "keyword_settings":
-            if not is_admin:
+            if not can_use_admin_command:
                 reply_parts.append("🔒 키워드 설정은 관리자만 사용할 수 있어요.")
             else:
                 parts = keyword_settings_argument.split(maxsplit=1)
@@ -746,7 +866,7 @@ async def callback(request: Request):
                 else:
                     reply_parts.append("❌ 사용법: !키워드 설정 (키워드) (1~5) / !키워드 목록 / !키워드 삭제 (키워드) / !키워드 취소")
         elif command == "low_activity":
-            if not is_admin:
+            if not can_use_admin_command:
                 reply_parts.append("🔒 소통량 관리 명령어는 관리자만 사용할 수 있어요.")
             elif low_activity_offset > 365:
                 reply_parts.append("❌ 최대 365일 전까지 조회할 수 있어요.\n예: !소통미달 -7")
@@ -782,7 +902,7 @@ async def callback(request: Request):
                         lines.append("\n※ 표시 가능한 최대 50명까지만 보여 줬어요.")
                 reply_parts.append("\n".join(lines))
         elif command == "warning_alerts":
-            if not is_admin:
+            if not can_use_admin_command:
                 reply_parts.append("🔒 경고 관리 명령어는 관리자만 사용할 수 있어요.")
             else:
                 async with db_connect() as db:
@@ -802,7 +922,7 @@ async def callback(request: Request):
                         lines.append(f"🚨 {name or row['target_id']} — 경고 {int(row['n'])}회 · 관리자 확인 필요")
                 reply_parts.append("\n".join(lines))
         elif command == "warnings":
-            if not is_admin:
+            if not can_use_admin_command:
                 reply_parts.append("🔒 경고 관리 명령어는 관리자만 사용할 수 있어요.")
             elif stripped == "!경고":
                 async with db_connect() as db:
@@ -857,7 +977,7 @@ async def callback(request: Request):
                         alert = f"\n🚨 경고 {WARNING_ALERT_THRESHOLD}회 이상: 관리자 확인이 필요해요." if count >= WARNING_ALERT_THRESHOLD else ""
                         reply_parts.append(f"⚠️ {name or target_id}님에게 경고를 부여했어요.\n현재 경고: {count}회{alert}")
         elif command == "membership":
-            if not is_admin:
+            if not can_use_admin_command:
                 reply_parts.append("🔒 입퇴장 기록은 관리자만 조회할 수 있어요.")
             else:
                 match = re.fullmatch(r"!입퇴장(?:\s+(.+))?", stripped)
@@ -893,7 +1013,7 @@ async def callback(request: Request):
                         lines.append("\n특정 사용자 조회: !입퇴장 사용자ID 또는 !입퇴장 @사용자")
                     reply_parts.append("\n".join(lines)[:MAX_REPLY_CHARS])
         elif command == "db":
-            if not is_admin:
+            if not can_use_admin_command:
                 reply_parts.append("🔒 관리자 전용 명령어예요.\n이 기능은 관리자만 사용할 수 있어요.")
             else:
                 try:

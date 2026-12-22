@@ -261,7 +261,7 @@ async def initialize_database() -> dict[str, str]:
                 )
 
             activity_settings = await conn.fetch(
-            "SELECT key, value FROM bot_metadata WHERE key LIKE 'activity_%'"
+            "SELECT key, value FROM bot_metadata WHERE key LIKE 'activity_%' OR key LIKE 'role_emoji_%'"
             )
 
             return {
