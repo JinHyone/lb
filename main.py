@@ -224,13 +224,13 @@ async def init_db():
 async def format_stats(title, stats, source_type=None, chat_raw_id=None, api=None):
     lines = [
         f"📊 {title} · {stats['date']}",
-        "━━━━━━━━━━━━━━",
+        "━━━━━━━━━━",
         f"💬 누적 메시지  {stats['total']:,}개",
         f"📅 해당 날짜 메시지  {stats['day_count']:,}개",
         f"👥 해당 날짜 활동 사용자  {stats['users']:,}명",
         f"🎯 그룹별 하루 최소 소통량: {configured_group_emoji_label()} · 남성 {MALE_DAILY_MIN_MESSAGES:,}개 / 여성 {FEMALE_DAILY_MIN_MESSAGES:,}개",
         "",
-        "🏆 해당 날짜 활동 TOP 10  (그룹별 달성 여부)",
+        "🏆 해당 날짜 활동 TOP 10",
     ]
     if not stats["top"]:
         lines.append("해당 날짜에 집계된 메시지가 없어요.")
@@ -241,17 +241,8 @@ async def format_stats(title, stats, source_type=None, chat_raw_id=None, api=Non
             name = None
             if api is not None:
                 name = await display_name_for(source_type or "user", chat_raw_id, user_id, api)
-            classification = classify_user_group(name)
             medal = medals[i] if i < len(medals) else f"{i + 1}."
-            if classification is None:
-                lines.append(f"{medal} {name or user_id}  ·  {row['count']:,}개 (그룹 미지정 · 판정 제외)")
-            else:
-                group_name, threshold = classification
-                achieved = "달성" if int(row["count"]) >= threshold else "미달성"
-                lines.append(
-                    f"{medal} {name or user_id}  ·  {row['count']:,}개 / {threshold:,}개 "
-                    f"({group_name} · {achieved})"
-                )
+            lines.append(f"{medal} {name or user_id}  ·  {row['count']:,}개")
     return "\n".join(lines)
 
 
@@ -662,7 +653,7 @@ async def callback(request: Request):
                 today_count = int(row["today_count"] or 0)
                 reply_parts.append(
                     "👤 사용자 활동 기록\n"
-                    "━━━━━━━━━━━━━━\n"
+                    "━━━━━━━━━━\n"
                     f"사용자: {target_name or '알 수 없음'}\n"
                     f"💬 누적 채팅 수  {total_count:,}개\n"
                     f"📅 오늘 채팅 수  {today_count:,}개"
@@ -709,7 +700,7 @@ async def callback(request: Request):
                     )).fetchone()
                 reply_parts.append(
                     "👤 내 활동 기록\n"
-                    "━━━━━━━━━━━━━━\n"
+                    "━━━━━━━━━━\n"
                     f"💬 누적 채팅 수  {int(row['total_count'] or 0):,}개\n"
                     f"📅 오늘 채팅 수  {int(row['today_count'] or 0):,}개"
                 )
