@@ -405,6 +405,7 @@ async def callback(request: Request):
             occurred_at = event_occurred_at(event)
             membership_payload = field(event, "joined" if membership_type == "joined" else "left")
             members = field(membership_payload, "members", default=[]) or []
+            welcome_lines = []
             for member in members:
                 member_id = field(member, "user_id", "userId")
                 if not member_id:
@@ -416,6 +417,42 @@ async def callback(request: Request):
                 except Exception:
                     log.exception("입퇴장 이벤트를 저장하지 못했습니다.")
                     raise HTTPException(status_code=500, detail="입퇴장 기록 저장 중 오류가 발생했습니다.")
+
+                if inserted and membership_type == "joined":
+                    async with db_connect() as db:
+                        welcome_row = await (await db.execute(
+                            "SELECT value FROM bot_metadata WHERE key=?",
+                            (f"welcome:{chat_id}",),
+                        )).fetchone()
+                    if welcome_row and welcome_row["value"]:
+                        try:
+                            welcome_config = json.loads(welcome_row["value"])
+                            if welcome_config.get("enabled") and welcome_config.get("message"):
+                                member_name = await display_name_for(
+                                    source_type, str(raw_chat_id), str(member_id), api,
+                                    force_refresh=True,
+                                ) or "새 멤버"
+                                welcome_text = welcome_config["message"].replace("{이름}", member_name)
+                                welcome_text = welcome_text.replace("{user_id}", str(member_id))
+                                welcome_lines.append(welcome_text)
+                        except Exception:
+                            log.exception("입장 환영 문구를 준비하지 못했습니다.")
+
+            if welcome_lines:
+                try:
+                    welcome_message = TextMessage(text="\n\n".join(welcome_lines)[:MAX_REPLY_CHARS])
+                    reply_token = field(event, "reply_token", "replyToken")
+                    if reply_token:
+                        await api.reply_message(ReplyMessageRequest(
+                            reply_token=reply_token, messages=[welcome_message]
+                        ))
+                    else:
+                        await api.push_message(PushMessageRequest(
+                            to=str(raw_chat_id), messages=[welcome_message]
+                        ))
+                except Exception:
+                    log.exception("입장 환영 메시지를 전송하지 못했습니다.")
+
             continue
 
         if not isinstance(event, MessageEvent):
@@ -467,6 +504,7 @@ async def callback(request: Request):
         activity_settings_argument = parsed.activity_settings_argument
         keyword_settings_argument = parsed.keyword_settings_argument
         permission_settings_argument = parsed.permission_settings_argument
+        welcome_settings_argument = parsed.welcome_settings_argument
 
         # 방장/관리자는 상위 운영자이며, 부방장 및 일반 역할의 명령 권한은
         # bot_metadata의 role_permissions JSON 설정으로 개별 제어한다.
@@ -727,6 +765,74 @@ async def callback(request: Request):
                     claim = (token, [r["id"] for r in rows])
                 else:
                     reply_parts.append("📭 현재 대화방에서 새로 확인할 멘션이나 답장이 없어요.")
+        elif command == "welcome_settings":
+            if not elevated_admin:
+                reply_parts.append("🔒 환영 메시지 설정은 방장과 관리자만 사용할 수 있어요.")
+            else:
+                async with db_connect() as db:
+                    welcome_row = await (await db.execute(
+                        "SELECT value FROM bot_metadata WHERE key=?",
+                        (f"welcome:{chat_id}",),
+                    )).fetchone()
+                try:
+                    welcome_config = json.loads(welcome_row["value"]) if welcome_row and welcome_row["value"] else {}
+                except (TypeError, ValueError):
+                    welcome_config = {}
+                argument = welcome_settings_argument
+                if not argument:
+                    state = "켜짐" if welcome_config.get("enabled") else "꺼짐"
+                    message = welcome_config.get("message") or "미설정"
+                    reply_parts.append(
+                        "👋 입장 환영 메시지 설정\\n━━━━━━━━━━━━━━\\n"
+                        f"상태: {state}\\n문구: {message}\\n\\n"
+                        "사용법:\\n"
+                        "/환영설정 켜기\\n/환영설정 끄기\\n"
+                        "/환영설정 문구 {이름}님, 환영합니다!\\n"
+                        "/환영설정 초기화\\n"
+                        "※ 문구에 {이름}을 넣으면 입장한 사람의 닉네임으로 바뀝니다."
+                    )
+                elif argument == "켜기":
+                    if not welcome_config.get("message"):
+                        reply_parts.append("❌ 먼저 환영 문구를 설정해 주세요. 예: /환영설정 문구 {이름}님, 환영합니다!")
+                    else:
+                        welcome_config["enabled"] = True
+                        async with db_connect() as db:
+                            await db.execute(
+                                "INSERT INTO bot_metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                                (f"welcome:{chat_id}", json.dumps(welcome_config, ensure_ascii=False)),
+                            )
+                            await db.commit()
+                        reply_parts.append("✅ 이 대화방의 입장 환영 메시지를 켰어요.")
+                elif argument == "끄기":
+                    welcome_config["enabled"] = False
+                    async with db_connect() as db:
+                        await db.execute(
+                            "INSERT INTO bot_metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                            (f"welcome:{chat_id}", json.dumps(welcome_config, ensure_ascii=False)),
+                        )
+                        await db.commit()
+                    reply_parts.append("✅ 이 대화방의 입장 환영 메시지를 껐어요.")
+                elif argument == "초기화":
+                    async with db_connect() as db:
+                        await db.execute("DELETE FROM bot_metadata WHERE key=?", (f"welcome:{chat_id}",))
+                        await db.commit()
+                    reply_parts.append("✅ 이 대화방의 환영 메시지 설정을 초기화했어요.")
+                elif argument.startswith("문구 "):
+                    message = argument[3:].strip()
+                    if not message or len(message) > 500:
+                        reply_parts.append("❌ 환영 문구는 1~500자 사이로 입력해 주세요.")
+                    else:
+                        welcome_config["message"] = message
+                        async with db_connect() as db:
+                            await db.execute(
+                                "INSERT INTO bot_metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                                (f"welcome:{chat_id}", json.dumps(welcome_config, ensure_ascii=False)),
+                            )
+                            await db.commit()
+                        reply_parts.append("✅ 환영 문구를 저장했어요.\\n" + message + "\\n\\n활성화하려면 /환영설정 켜기를 입력해 주세요.")
+                else:
+                    reply_parts.append("❌ 사용법: /환영설정 켜기|끄기|문구 (내용)|초기화")
+
         elif command == "role_settings":
             if not elevated_admin:
                 reply_parts.append("🔒 역할 이모티콘 설정은 관리자 전용이에요.")
@@ -1160,5 +1266,3 @@ async def admin_cleanup(request: Request):
         raise HTTPException(status_code=403, detail="관리자 인증에 실패했습니다.")
     await cleanup_old_data()
     return {"status": "ok", "retention_days": RETENTION_DAYS}
-
-# 앙기모띠

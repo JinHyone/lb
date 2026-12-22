@@ -37,6 +37,11 @@ class CommandParsingTests(unittest.TestCase):
         self.assertEqual(command.name, "keyword_settings")
         self.assertEqual(command.keyword_settings_argument, "설정 안녕 3")
 
+    def test_welcome_settings_argument_is_preserved(self):
+        command = parse_command("/환영설정 문구 {이름}님, 환영합니다!")
+        self.assertEqual(command.name, "welcome_settings")
+        self.assertEqual(command.welcome_settings_argument, "문구 {이름}님, 환영합니다!")
+
 
 if __name__ == "__main__":
     unittest.main()

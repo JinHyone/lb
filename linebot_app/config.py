@@ -114,5 +114,3 @@ class Settings:
 
 
 settings = Settings.from_env()
-
-# 앙

@@ -28,6 +28,7 @@ COMMAND_ALIASES = {
     "/권한설정": "permission_settings",
     "/키워드": "keyword_settings",
     "/입퇴장": "membership",
+    "/환영설정": "welcome_settings",
 }
 
 
@@ -40,6 +41,7 @@ class ParsedCommand:
     keyword_settings_argument: str = ""
     role_settings_argument: str = ""
     permission_settings_argument: str = ""
+    welcome_settings_argument: str = ""
 
 
 def parse_command(text: str) -> ParsedCommand:
@@ -97,6 +99,15 @@ def parse_command(text: str) -> ParsedCommand:
     if keyword_settings_match:
         command = "keyword_settings"
 
+    welcome_settings_match = re.fullmatch(r"/환영설정(?:\s+(.+))?", text)
+    welcome_settings_argument = (
+        welcome_settings_match.group(1).strip()
+        if welcome_settings_match and welcome_settings_match.group(1)
+        else ""
+    )
+    if welcome_settings_match:
+        command = "welcome_settings"
+
     return ParsedCommand(
         name=command,
         stats_day_offset=stats_day_offset,
@@ -105,6 +116,5 @@ def parse_command(text: str) -> ParsedCommand:
         keyword_settings_argument=keyword_settings_argument,
         role_settings_argument=role_settings_argument,
         permission_settings_argument=permission_settings_argument,
+        welcome_settings_argument=welcome_settings_argument,
     )
-
-# 앙

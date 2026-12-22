@@ -31,5 +31,3 @@ async def stop_task(task: asyncio.Task | None) -> None:
         await task
     except asyncio.CancelledError:
         pass
-
-# 앙

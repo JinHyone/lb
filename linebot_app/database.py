@@ -280,5 +280,3 @@ async def close_pool() -> None:
     if db_pool is not None:
         await db_pool.close()
         db_pool = None
-
-# 앙

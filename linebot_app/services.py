@@ -277,4 +277,3 @@ async def cleanup_old_data():
         await db.execute("DELETE FROM processed_events WHERE processed_at < ?", (cutoff,))
         await db.commit()
 
-# 앙
