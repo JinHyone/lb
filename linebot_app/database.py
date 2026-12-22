@@ -260,9 +260,10 @@ async def initialize_database() -> dict[str, str]:
                        WHERE status = 'pending'"""
                 )
 
-                activity_settings = await conn.fetch(
-                "SELECT key, value FROM bot_metadata WHERE key LIKE 'activity_%'"
+            activity_settings = await conn.fetch(
+            "SELECT key, value FROM bot_metadata WHERE key LIKE 'activity_%'"
             )
+
             return {
                 row["key"]: row["value"]
                 for row in activity_settings
