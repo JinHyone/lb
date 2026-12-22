@@ -697,7 +697,7 @@ async def callback(request: Request):
                 total_count = int(row["total_count"] or 0)
                 today_count = int(row["today_count"] or 0)
                 reply_parts.append(
-                    "👤 사용자 활동 기록\n"
+                    "👤 {target_name}의 활동 기록\n"
                     "━━━━━━━━━━\n"
                     f"사용자: {target_name or '알 수 없음'}\n"
                     f"💬 누적 채팅 수  {total_count:,}개\n"
