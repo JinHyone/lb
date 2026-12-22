@@ -42,6 +42,18 @@ class CommandParsingTests(unittest.TestCase):
         self.assertEqual(command.name, "welcome_settings")
         self.assertEqual(command.welcome_settings_argument, "문구 {이름}님, 환영합니다!")
 
+    def test_welcome_settings_multiline_message_is_preserved(self):
+        message = "문구 {이름}님, 환영합니다!\n\n공지사항을 확인해 주세요.\n즐거운 소통 부탁드립니다!"
+        command = parse_command("/환영설정 " + message)
+        self.assertEqual(command.name, "welcome_settings")
+        self.assertEqual(command.welcome_settings_argument, message)
+
+    def test_welcome_settings_long_message_is_preserved(self):
+        message = "문구 " + ("환영합니다! " * 399) + "환영합니다!"
+        command = parse_command("/환영설정 " + message)
+        self.assertEqual(command.name, "welcome_settings")
+        self.assertEqual(command.welcome_settings_argument, message)
+
 
 if __name__ == "__main__":
     unittest.main()

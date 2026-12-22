@@ -99,10 +99,10 @@ def parse_command(text: str) -> ParsedCommand:
     if keyword_settings_match:
         command = "keyword_settings"
 
-    welcome_settings_match = re.fullmatch(r"/환영설정(?:\s+(.+))?", text)
+    welcome_settings_match = re.fullmatch(r"/환영설정(?:[ \t]+([\s\S]*))?", text)
     welcome_settings_argument = (
         welcome_settings_match.group(1).strip()
-        if welcome_settings_match and welcome_settings_match.group(1)
+        if welcome_settings_match and welcome_settings_match.group(1) is not None
         else ""
     )
     if welcome_settings_match:

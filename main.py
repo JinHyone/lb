@@ -788,12 +788,12 @@ async def callback(request: Request):
                     state = "켜짐" if welcome_config.get("enabled") else "꺼짐"
                     message = welcome_config.get("message") or "미설정"
                     reply_parts.append(
-                        "👋 입장 환영 메시지 설정\\n━━━━━━━━━━━━━━\\n"
-                        f"상태: {state}\\n문구: {message}\\n\\n"
-                        "사용법:\\n"
-                        "/환영설정 켜기\\n/환영설정 끄기\\n"
-                        "/환영설정 문구 {이름}님, 환영합니다!\\n"
-                        "/환영설정 초기화\\n"
+                        "👋 입장 환영 메시지 설정\n━━━━━━━━━━━━━━\n"
+                        f"상태: {state}\n문구: {message}\n\n"
+                        "사용법:\n"
+                        "/환영설정 켜기\n/환영설정 끄기\n"
+                        "/환영설정 문구 {이름}님, 환영합니다!\n"
+                        "/환영설정 초기화\n"
                         "※ 문구에 {이름}을 넣으면 입장한 사람의 닉네임으로 바뀝니다."
                     )
                 elif argument == "켜기":
@@ -823,9 +823,9 @@ async def callback(request: Request):
                         await db.commit()
                     reply_parts.append("✅ 이 대화방의 환영 메시지 설정을 초기화했어요.")
                 elif argument.startswith("문구 "):
-                    message = argument[3:].strip()
-                    if not message or len(message) > 500:
-                        reply_parts.append("❌ 환영 문구는 1~500자 사이로 입력해 주세요.")
+                    message = argument[len("문구 "):].strip()
+                    if not message or len(message) > 4500:
+                        reply_parts.append("❌ 환영 문구는 1~4500자 사이로 입력해 주세요.")
                     else:
                         welcome_config["message"] = message
                         async with db_connect() as db:
@@ -834,7 +834,7 @@ async def callback(request: Request):
                                 (f"welcome:{chat_id}", json.dumps(welcome_config, ensure_ascii=False)),
                             )
                             await db.commit()
-                        reply_parts.append("✅ 환영 문구를 저장했어요.\\n" + message + "\\n\\n활성화하려면 /환영설정 켜기를 입력해 주세요.")
+                        reply_parts.append("✅ 환영 문구를 저장했어요.\n\n활성화하려면 /환영설정 켜기를 입력해 주세요.")
                 else:
                     reply_parts.append("❌ 사용법: /환영설정 켜기|끄기|문구 (내용)|초기화")
 
