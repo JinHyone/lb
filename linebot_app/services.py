@@ -4,11 +4,10 @@ import os
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from database import db_connect
-from line_utils import iso_now, utc_now
+from .config import settings
+from .database import db_connect
+from .line_utils import iso_now, utc_now
 
-TIMEZONE_NAME = os.getenv("TIMEZONE", "Asia/Seoul")
-RETENTION_DAYS = max(0, int(os.getenv("RETENTION_DAYS", "180")))
 
 async def record_event(
     event_id, user_id, chat_id, message_type, message_text, targets, unresolved,
@@ -206,9 +205,9 @@ async def finish_claim(mention_ids, token, delivered: bool):
 
 async def statistics(chat_id: str | None = None, day_offset: int = 0):
     """Return cumulative totals plus the selected local day's activity and ranking."""
-    local_today = datetime.now(ZoneInfo(TIMEZONE_NAME)).date()
+    local_today = datetime.now(ZoneInfo(settings.timezone)).date()
     selected_date = local_today - timedelta(days=day_offset)
-    local_start = datetime.combine(selected_date, datetime.min.time(), tzinfo=ZoneInfo(TIMEZONE_NAME))
+    local_start = datetime.combine(selected_date, datetime.min.time(), tzinfo=ZoneInfo(settings.timezone))
     start_utc = local_start.astimezone(timezone.utc).isoformat()
     end_utc = (local_start + timedelta(days=1)).astimezone(timezone.utc).isoformat()
     where = " WHERE chat_id=?" if chat_id else ""
@@ -241,9 +240,9 @@ async def warning_count(chat_id: str, target_id: str) -> int:
 
 async def low_activity_users(chat_id: str, day_offset: int = 0):
     """해당 날짜의 소통량을 그룹별 기준으로 판정해 미달 사용자 목록을 반환한다."""
-    local_today = datetime.now(ZoneInfo(TIMEZONE_NAME)).date()
+    local_today = datetime.now(ZoneInfo(settings.timezone)).date()
     selected_date = local_today - timedelta(days=day_offset)
-    local_start = datetime.combine(selected_date, datetime.min.time(), tzinfo=ZoneInfo(TIMEZONE_NAME))
+    local_start = datetime.combine(selected_date, datetime.min.time(), tzinfo=ZoneInfo(settings.timezone))
     start_utc = local_start.astimezone(timezone.utc).isoformat()
     end_utc = (local_start + timedelta(days=1)).astimezone(timezone.utc).isoformat()
     async with db_connect() as db:
@@ -268,9 +267,9 @@ async def low_activity_users(chat_id: str, day_offset: int = 0):
 
 async def cleanup_old_data():
     """Apply retention to message text and delivered mention records; 0 disables cleanup."""
-    if RETENTION_DAYS <= 0:
+    if settings.retention_days <= 0:
         return
-    cutoff = (utc_now() - timedelta(days=RETENTION_DAYS)).isoformat()
+    cutoff = (utc_now() - timedelta(days=settings.retention_days)).isoformat()
     async with db_connect() as db:
         # Keep aggregate user counts, but delete detailed message history after retention.
         await db.execute("DELETE FROM messages WHERE created_at < ?", (cutoff,))

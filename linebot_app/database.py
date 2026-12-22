@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-import os
 import re
 from contextlib import asynccontextmanager
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import asyncpg
+
+from .config import settings
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -209,21 +210,21 @@ async def initialize_database() -> dict[str, str]:
     """Create/migrate schema and return persisted activity settings."""
     global db_pool
 
-    database_url = os.getenv("DATABASE_URL", "").strip()
+    database_url = settings.database_url
     if not database_url:
         raise RuntimeError(
             "DATABASE_URL 환경변수를 설정해 주세요. Neon PostgreSQL 연결 문자열을 사용해야 합니다."
         )
 
-    pool_min = max(1, int(os.getenv("DB_POOL_MIN", "1")))
-    pool_max = max(pool_min, int(os.getenv("DB_POOL_MAX", "5")))
+    pool_min = settings.db_pool_min
+    pool_max = settings.db_pool_max
     normalized_dsn, ssl_setting = asyncpg_connection_args(database_url)
 
     db_pool = await asyncpg.create_pool(
         dsn=normalized_dsn,
         min_size=pool_min,
         max_size=pool_max,
-        command_timeout=30,
+        command_timeout=settings.db_command_timeout,
         ssl=ssl_setting,
     )
     try:

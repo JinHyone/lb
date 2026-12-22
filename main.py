@@ -17,9 +17,6 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from linebot.v3.exceptions import InvalidSignatureError
 from linebot.v3.messaging import (
-    AsyncApiClient,
-    AsyncMessagingApi,
-    AsyncMessagingApiBlob,
     Configuration,
     ReplyMessageRequest,
     PushMessageRequest,
@@ -32,13 +29,13 @@ from linebot.v3.webhooks import MessageEvent
 
 load_dotenv()
 
-import database
-from commands import parse_command
-from database import db_connect
-from line_utils import (
+from linebot_app import database
+from linebot_app.commands import parse_command
+from linebot_app.database import db_connect
+from linebot_app.line_utils import (
     event_occurred_at, field, iso_now, mention_targets, source_identity, utc_now,
 )
-from services import (
+from linebot_app.services import (
     claim_pending_mentions, cleanup_old_data, finish_claim, low_activity_users,
     membership_history, record_event, record_membership_event, statistics,
     warning_count,
@@ -46,43 +43,39 @@ from services import (
 
 
 
-CHANNEL_SECRET = os.getenv("LINE_CHANNEL_SECRET", "")
-CHANNEL_ACCESS_TOKEN = os.getenv("LINE_CHANNEL_ACCESS_TOKEN", "")
-ADMIN_USER_IDS = {x.strip() for x in os.getenv("ADMIN_USER_IDS", "").split(",") if x.strip()}
-ECHO_MESSAGES = os.getenv("ECHO_MESSAGES", "false").lower() in {"1", "true", "yes"}
-TIMEZONE_NAME = os.getenv("TIMEZONE", "Asia/Seoul")
-RETENTION_DAYS = max(0, int(os.getenv("RETENTION_DAYS", "180")))
-MENTION_BATCH_LIMIT = max(1, min(20, int(os.getenv("MENTION_BATCH_LIMIT", "5"))))
-# 이모티콘은 LINE 프로필 표시 이름에 포함된 문자열과 정확히 일치하는 항목으로 분류한다.
-def _parse_emoji_group(env_name: str, default: str) -> tuple[str, ...]:
-    values = tuple(dict.fromkeys(item.strip() for item in os.getenv(env_name, default).split(",") if item.strip()))
-    return values
+from linebot_app.config import settings
+from linebot_app.exporters import (
+    cleanup_expired_exports, create_database_export, resolve_export,
+)
+from linebot_app.line_client import create_line_clients, close_line_client
+from linebot_app.scheduler import start_cleanup_task, stop_task
 
-
-MALE_GROUP_EMOJIS = _parse_emoji_group("MALE_GROUP_EMOJIS", "🔭,💫")
-FEMALE_GROUP_EMOJIS = _parse_emoji_group("FEMALE_GROUP_EMOJIS", "📡")
-MALE_DAILY_MIN_MESSAGES = max(1, int(os.getenv("MALE_DAILY_MIN_MESSAGES", "80")))
-FEMALE_DAILY_MIN_MESSAGES = max(1, int(os.getenv("FEMALE_DAILY_MIN_MESSAGES", "60")))
-if set(MALE_GROUP_EMOJIS) & set(FEMALE_GROUP_EMOJIS):
-    overlap = ", ".join(sorted(set(MALE_GROUP_EMOJIS) & set(FEMALE_GROUP_EMOJIS)))
-    raise RuntimeError(f"남성/여성 이모티콘 설정이 중복됩니다: {overlap}. 환경변수를 확인해 주세요.")
-WARNING_ALERT_THRESHOLD = max(1, int(os.getenv("WARNING_ALERT_THRESHOLD", "3")))
-MAX_REPLY_CHARS = 4500
-PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")
-
-# 한국어 명령어를 기본으로 사용하며, 기존 영문 명령어도 호환성을 위해 지원한다.
-EXPORT_TTL = max(60, int(os.getenv("EXPORT_TTL", "600")))
-EXPORT_DIR = Path(os.getenv("EXPORT_DIR", "/tmp/line_bot_exports"))
-export_tokens: dict[str, tuple[str, float]] = {}
+# 기존 핸들러와 서비스 코드의 인터페이스를 유지하면서 설정의 단일 출처를 사용한다.
+CHANNEL_SECRET = settings.line_channel_secret
+CHANNEL_ACCESS_TOKEN = settings.line_channel_access_token
+ADMIN_USER_IDS = set(settings.admin_user_ids)
+ECHO_MESSAGES = settings.echo_messages
+TIMEZONE_NAME = settings.timezone
+RETENTION_DAYS = settings.retention_days
+MENTION_BATCH_LIMIT = settings.mention_batch_limit
+MALE_GROUP_EMOJIS = settings.male_group_emojis
+FEMALE_GROUP_EMOJIS = settings.female_group_emojis
+MALE_DAILY_MIN_MESSAGES = settings.male_daily_min_messages
+FEMALE_DAILY_MIN_MESSAGES = settings.female_daily_min_messages
+WARNING_ALERT_THRESHOLD = settings.warning_alert_threshold
+MAX_REPLY_CHARS = settings.max_reply_chars
+PUBLIC_BASE_URL = settings.public_base_url
+EXPORT_TTL = settings.export_ttl
+EXPORT_DIR = settings.export_dir
 
 logging.basicConfig(
-    level=os.getenv("LOG_LEVEL", "INFO"),
+    level=settings.log_level,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 log = logging.getLogger("linebot")
 
 if not CHANNEL_SECRET or not CHANNEL_ACCESS_TOKEN:
-    raise RuntimeError(".env 파일에 LINE_CHANNEL_SECRET과 LINE_CHANNEL_ACCESS_TOKEN을 설정해야 합니다.")
+    raise RuntimeError("LINE_CHANNEL_SECRET과 LINE_CHANNEL_ACCESS_TOKEN 환경변수를 설정해야 합니다.")
 
 configuration = Configuration(access_token=CHANNEL_ACCESS_TOKEN)
 parser = WebhookParser(CHANNEL_SECRET)
@@ -125,78 +118,6 @@ def classify_user_group(display_name: str | None) -> tuple[str, int] | None:
 def minimum_messages_for_name(display_name: str | None) -> int | None:
     classification = classify_user_group(display_name)
     return classification[1] if classification else None
-
-
-def cleanup_expired_exports() -> None:
-    now = time.time()
-    for token, (file_path, expires_at) in list(export_tokens.items()):
-        if expires_at <= now:
-            export_tokens.pop(token, None)
-            try:
-                Path(file_path).unlink(missing_ok=True)
-            except OSError:
-                log.warning("만료된 내보내기 파일 삭제 실패: %s", file_path)
-    if EXPORT_DIR.exists():
-        for path in EXPORT_DIR.glob("database_*.json"):
-            try:
-                if now - path.stat().st_mtime > EXPORT_TTL * 2:
-                    path.unlink(missing_ok=True)
-            except OSError:
-                log.warning("오래된 내보내기 파일 정리 실패: %s", path)
-
-
-async def export_database_to_json(output_path: Path) -> None:
-    """PostgreSQL의 공개 테이블을 JSON으로 내보낸다."""
-    if database.db_pool is None:
-        raise RuntimeError("데이터베이스 풀이 아직 초기화되지 않았습니다.")
-    async with database.db_pool.acquire() as conn:
-        table_rows = await conn.fetch("""
-            SELECT tablename FROM pg_tables
-            WHERE schemaname = 'public' AND tablename NOT LIKE 'pg_%'
-            ORDER BY tablename
-        """)
-        result = {
-            "exported_at": datetime.now(ZoneInfo(TIMEZONE_NAME)).isoformat(),
-            "database": "PostgreSQL",
-            "tables": {},
-        }
-        for item in table_rows:
-            table_name = item["tablename"]
-            # 테이블명은 PostgreSQL 시스템 카탈로그에서 얻은 값만 사용한다.
-            safe_name = table_name.replace('"', '""')
-            rows = await conn.fetch(f'SELECT * FROM "{safe_name}"')
-            result["tables"][table_name] = [dict(row) for row in rows]
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    with output_path.open("w", encoding="utf-8") as file:
-        json.dump(result, file, ensure_ascii=False, indent=2, default=str)
-
-
-async def create_database_export() -> str:
-    cleanup_expired_exports()
-    if not PUBLIC_BASE_URL:
-        raise RuntimeError("PUBLIC_BASE_URL 환경변수가 설정되지 않았습니다.")
-    token = secrets.token_urlsafe(32)
-    file_path = EXPORT_DIR / f"database_{token}.json"
-    try:
-        await export_database_to_json(file_path)
-        export_tokens[token] = (str(file_path), time.time() + EXPORT_TTL)
-        return f"{PUBLIC_BASE_URL}/exports/{token}"
-    except Exception:
-        file_path.unlink(missing_ok=True)
-        raise
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 async def init_db():
@@ -330,7 +251,7 @@ async def display_name_for(source_type: str, chat_raw_id: str | None, user_id: s
             updated_at = datetime.fromisoformat(cached["display_name_updated_at"])
             if updated_at.tzinfo is None:
                 updated_at = updated_at.replace(tzinfo=timezone.utc)
-            if utc_now() - updated_at < timedelta(hours=24):
+            if utc_now() - updated_at < timedelta(hours=settings.profile_cache_ttl_hours):
                 return cached["display_name"]
         except (ValueError, TypeError):
             pass
@@ -358,37 +279,20 @@ async def display_name_for(source_type: str, chat_raw_id: str | None, user_id: s
 
 
 
-async def cleanup_loop():
-    while True:
-        try:
-            await cleanup_old_data()
-        except Exception:
-            log.exception("예약된 데이터 정리 작업에 실패했습니다.")
-        await asyncio.sleep(24 * 60 * 60)
-
-
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
 
-    client = AsyncApiClient(configuration)
-    app.state.line_api = AsyncMessagingApi(client)
-    app.state.line_blob_api = AsyncMessagingApiBlob(client)
+    client, app.state.line_api, app.state.line_blob_api = create_line_clients(CHANNEL_ACCESS_TOKEN)
 
-    task = asyncio.create_task(cleanup_loop())
+    task = start_cleanup_task()
 
     try:
         yield
     finally:
-        task.cancel()
-
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
-
-        await client.close()
+        await stop_task(task)
+        await close_line_client(client)
         await database.close_pool()
 
 
@@ -411,14 +315,8 @@ async def health_db():
 @app.get("/exports/{token}")
 async def download_database_export(token: str):
     """유효한 임시 토큰으로 JSON 백업 파일을 내려받는다."""
-    cleanup_expired_exports()
-    item = export_tokens.get(token)
-    if not item:
-        raise HTTPException(status_code=404, detail="다운로드 링크가 만료되었거나 유효하지 않습니다.")
-    file_path, expires_at = item
-    if expires_at <= time.time() or not Path(file_path).is_file():
-        export_tokens.pop(token, None)
-        Path(file_path).unlink(missing_ok=True)
+    file_path = resolve_export(token)
+    if file_path is None:
         raise HTTPException(status_code=404, detail="다운로드 링크가 만료되었거나 유효하지 않습니다.")
     return FileResponse(file_path, media_type="application/json", filename="데이터베이스_내보내기.json")
 
@@ -1061,7 +959,7 @@ async def keyword_media(media_key: str):
 @app.post("/admin/cleanup")
 async def admin_cleanup(request: Request):
     """Manual retention cleanup; requires X-Admin-Token matching ADMIN_API_TOKEN."""
-    expected = os.getenv("ADMIN_API_TOKEN", "")
+    expected = settings.admin_api_token
     supplied = request.headers.get("X-Admin-Token", "")
     if not expected or not supplied or not __import__("hmac").compare_digest(expected, supplied):
         raise HTTPException(status_code=403, detail="관리자 인증에 실패했습니다.")

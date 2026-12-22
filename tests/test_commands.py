@@ -1,0 +1,26 @@
+import unittest
+
+from linebot_app.commands import parse_command
+
+
+class CommandParsingTests(unittest.TestCase):
+    def test_korean_and_english_help_aliases(self):
+        self.assertEqual(parse_command("!도움말").name, "help")
+        self.assertEqual(parse_command("!help").name, "help")
+
+    def test_stats_day_offset(self):
+        command = parse_command("!통계 -3")
+        self.assertEqual(command.name, "stats day")
+        self.assertEqual(command.stats_day_offset, 3)
+
+    def test_membership_argument_is_still_recognized(self):
+        self.assertEqual(parse_command("!입퇴장 전체").name, "membership")
+
+    def test_keyword_argument_is_preserved(self):
+        command = parse_command("!키워드 설정 안녕 3")
+        self.assertEqual(command.name, "keyword_settings")
+        self.assertEqual(command.keyword_settings_argument, "설정 안녕 3")
+
+
+if __name__ == "__main__":
+    unittest.main()
