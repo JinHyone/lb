@@ -219,7 +219,7 @@ async def statistics(chat_id: str | None = None, day_offset: int = 0):
     aggregate_args = (start_utc, end_utc, start_utc, end_utc, *base_args)
     top_sql = f"""SELECT user_id, COUNT(*) AS count FROM messages{where}
                   {'AND' if where else 'WHERE'} user_id IS NOT NULL AND created_at >= ? AND created_at < ?
-                  GROUP BY user_id ORDER BY count DESC, user_id LIMIT 10"""
+                  GROUP BY user_id ORDER BY count DESC, user_id"""
     top_args = (*base_args, start_utc, end_utc)
     async with db_connect() as db:
         aggregate = await (await db.execute(aggregate_sql, aggregate_args)).fetchone()
