@@ -138,45 +138,48 @@ async def record_event(
 
 
 async def record_membership_event(event_id: str | None, chat_id: str, user_id: str,
-                                  event_type: str, occurred_at: str) -> bool:
-    """Insert a membership event once, atomically under concurrent webhook retries."""
+                                  event_type: str, occurred_at: str,
+                                  chat_name: str | None = None) -> bool:
+    """Insert a membership event once, retaining the room label for global history."""
     async with db_connect() as db:
         cursor = await db.execute(
             """INSERT INTO membership_events(
-                   event_id,chat_id,user_id,event_type,occurred_at
-               ) VALUES(?,?,?,?,?)
+                   event_id,chat_id,user_id,event_type,occurred_at,chat_name
+               ) VALUES(?,?,?,?,?,?)
                ON CONFLICT (event_id,user_id,event_type)
                WHERE event_id IS NOT NULL DO NOTHING
                RETURNING id""",
-            (event_id, chat_id, user_id, event_type, occurred_at),
+            (event_id, chat_id, user_id, event_type, occurred_at, chat_name),
         )
         await db.commit()
     return cursor.rowcount > 0
 
 
-async def membership_history(chat_id: str, user_id: str | None = None, limit: int = 30):
+async def membership_history(chat_id: str | None = None, user_id: str | None = None, limit: int = 30):
+    """Return membership events across all rooms, optionally filtered by user."""
     async with db_connect() as db:
         if user_id:
             rows = await (await db.execute(
-                """SELECT user_id,event_type,occurred_at FROM membership_events
-                   WHERE chat_id=? AND user_id=? ORDER BY occurred_at DESC,id DESC LIMIT ?""",
-                (chat_id, user_id, limit),
+                """SELECT user_id,event_type,occurred_at,chat_id,chat_name
+                   FROM membership_events WHERE user_id=?
+                   ORDER BY occurred_at DESC,id DESC LIMIT ?""",
+                (user_id, limit),
             )).fetchall()
             first = await (await db.execute(
                 """SELECT MIN(occurred_at) AS first_join FROM membership_events
-                   WHERE chat_id=? AND user_id=? AND event_type='joined'""",
-                (chat_id, user_id),
+                   WHERE user_id=? AND event_type='joined'""",
+                (user_id,),
             )).fetchone()
             last = await (await db.execute(
                 """SELECT MAX(occurred_at) AS last_left FROM membership_events
-                   WHERE chat_id=? AND user_id=? AND event_type='left'""",
-                (chat_id, user_id),
+                   WHERE user_id=? AND event_type='left'""",
+                (user_id,),
             )).fetchone()
             return rows, (first["first_join"] if first else None), (last["last_left"] if last else None)
         rows = await (await db.execute(
-            """SELECT user_id,event_type,occurred_at FROM membership_events
-               WHERE chat_id=? ORDER BY occurred_at DESC,id DESC LIMIT ?""",
-            (chat_id, limit),
+            """SELECT user_id,event_type,occurred_at,chat_id,chat_name
+               FROM membership_events ORDER BY occurred_at DESC,id DESC LIMIT ?""",
+            (limit,),
         )).fetchall()
         return rows, None, None
 

@@ -87,7 +87,8 @@ CREATE TABLE IF NOT EXISTS membership_events (
   chat_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
   event_type TEXT NOT NULL CHECK(event_type IN ('joined','left')),
-  occurred_at TEXT NOT NULL
+  occurred_at TEXT NOT NULL,
+  chat_name TEXT
 );
 CREATE TABLE IF NOT EXISTS keyword_reactions (
   chat_id TEXT NOT NULL,
@@ -254,6 +255,7 @@ async def initialize_database() -> dict[str, str]:
                 "ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name TEXT",
                 "ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name_updated_at TEXT",
                 "ALTER TABLE messages ADD COLUMN IF NOT EXISTS line_message_id TEXT",
+                "ALTER TABLE membership_events ADD COLUMN IF NOT EXISTS chat_name TEXT",
                 "ALTER TABLE mentions ADD COLUMN IF NOT EXISTS notification_type TEXT NOT NULL DEFAULT 'mention'",
                 "ALTER TABLE mentions ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'pending'",
                 "ALTER TABLE mentions ADD COLUMN IF NOT EXISTS processing_token TEXT",

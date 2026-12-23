@@ -403,6 +403,15 @@ async def callback(request: Request):
             membership_type = "joined" if event_type == "memberJoined" else "left"
             event_id = field(event, "webhook_event_id", "webhookEventId")
             occurred_at = event_occurred_at(event)
+            chat_name = None
+            if source_type == "group":
+                try:
+                    summary = await api.get_group_summary(str(raw_chat_id))
+                    chat_name = field(summary, "group_name", "groupName", "name")
+                except Exception:
+                    log.info("그룹 이름을 가져오지 못해 ID로 기록합니다.")
+            if not chat_name:
+                chat_name = ("그룹" if source_type == "group" else "오픈채팅방") + f" ({str(raw_chat_id)[-6:]})"
             membership_payload = field(event, "joined" if membership_type == "joined" else "left")
             members = field(membership_payload, "members", default=[]) or []
             welcome_lines = []
@@ -412,7 +421,7 @@ async def callback(request: Request):
                     continue
                 try:
                     inserted = await record_membership_event(
-                        event_id, chat_id, str(member_id), membership_type, occurred_at
+                        event_id, chat_id, str(member_id), membership_type, occurred_at, chat_name
                     )
                 except Exception:
                     log.exception("입퇴장 이벤트를 저장하지 못했습니다.")
@@ -665,9 +674,9 @@ async def callback(request: Request):
                 "• /키워드 — 키워드 반응 설정 및 목록\n"
                 f"• 현재 기준 — {configured_group_emoji_label()} · 남성 {MALE_DAILY_MIN_MESSAGES}개 / 여성 {FEMALE_DAILY_MIN_MESSAGES}개\n\n"
                 "👥 입퇴장 기록 (관리자 전용)\n"
-                "• /입퇴장 — 최근 입퇴장 기록\n"
-                "• /입퇴장 전체 — 최근 기록 목록 / /입퇴장 @사용자 — 사용자별 기록\n"
-                "※ 입퇴장 알림은 전송하지 않고 기록만 저장합니다.\n\n"
+                "• /입퇴장 — 모든 대화방의 최근 입퇴장 기록\n"
+                "• /입퇴장 전체 — 전체 기록 / /입퇴장 @사용자 — 사용자별 전체 기록\n"
+                "※ 모든 대화방의 입퇴장을 기록하며, 조회 결과에 방 이름과 경과 일수를 표시합니다.\n\n"
                 "👋 입장 환영 메시지 (관리자 전용)\n"
                 "• /환영설정 — 환영 메시지 설정 및 상태 확인\n"
                 "• /환영설정 문구 (내용) — 환영 문구 설정 ( {이름} 사용 가능 )\n"
@@ -1151,23 +1160,46 @@ async def callback(request: Request):
                         target_id = targets[0]
                     else:
                         target_id = None if not argument or argument == "전체" else argument
-                    rows, first_join, last_left = await membership_history(chat_id, target_id, 30)
+                    rows, first_join, last_left = await membership_history(None, target_id, 30)
                     if target_id:
                         name = await display_name_for(source_type, raw_chat_id, target_id, api)
-                        lines = [f"👤 사용자 입퇴장 기록: {name or target_id}", "━━━━━━━━━━━━━━",
-                                 f"🆔 사용자 ID: {target_id}",
-                                 f"🌱 최초 입장(봇 기록 기준): {format_datetime(first_join)}",
-                                 f"👋 마지막 퇴장: {format_datetime(last_left)}", "", "최근 기록:"]
+                        lines = [f"👤 {name or target_id}님의 입퇴장 기록", "━━━━━━━━━━━━━━",
+                                 f"🌱 첫 입장: {format_datetime(first_join)}",
+                                 f"👋 마지막 퇴장: {format_datetime(last_left)}", "",
+                                 "📋 최근 기록 · 전체 대화방"]
                     else:
-                        lines = ["👥 현재 대화방 최근 입퇴장 기록 (관리자 전용)", "━━━━━━━━━━━━━━", ""]
+                        lines = ["👥 전체 대화방 입퇴장 기록", "━━━━━━━━━━━━━━",
+                                 "최근 기록 30건 · 관리자 전용"]
                     if not rows:
-                        lines.append("기록이 없어요. 봇이 입퇴장 이벤트를 받기 시작한 이후의 기록만 조회할 수 있어요.")
+                        lines.append("\n기록이 없어요. 봇이 입퇴장 이벤트를 받기 시작한 이후의 기록만 조회할 수 있어요.")
                     else:
+                        now_local = datetime.now(ZoneInfo(TIMEZONE_NAME))
                         for row in rows:
                             member_id = row["user_id"]
-                            member_name = await display_name_for(source_type, raw_chat_id, member_id, api)
-                            label = "입장" if row["event_type"] == "joined" else "퇴장"
-                            lines.append(f"• {format_datetime(row['occurred_at'])} — {label} — {member_name or member_id}\n  ID: {member_id}")
+                            row_chat_id = row["chat_id"] or ""
+                            row_source_type = "room" if row_chat_id.startswith("room:") else "group"
+                            row_raw_chat_id = row_chat_id.split(":", 1)[-1]
+                            member_name = await display_name_for(
+                                row_source_type, row_raw_chat_id, member_id, api
+                            )
+                            label = "🟢 입장" if row["event_type"] == "joined" else "🔴 퇴장"
+                            try:
+                                event_dt = datetime.fromisoformat(row["occurred_at"])
+                                if event_dt.tzinfo is None:
+                                    event_dt = event_dt.replace(tzinfo=timezone.utc)
+                                event_local = event_dt.astimezone(ZoneInfo(TIMEZONE_NAME))
+                                days_ago = max(0, (now_local.date() - event_local.date()).days)
+                                ago_label = "오늘" if days_ago == 0 else f"{days_ago}일 전"
+                                time_label = event_local.strftime("%m/%d %H:%M")
+                            except (ValueError, TypeError):
+                                ago_label, time_label = "날짜 확인 불가", format_datetime(row["occurred_at"])
+                            room_label = row["chat_name"] or f"대화방 ({row_raw_chat_id[-6:]})"
+                            lines.extend([
+                                "",
+                                f"{label}  ·  {ago_label} ({time_label})",
+                                f"👤 {member_name or member_id}",
+                                f"🏠 {room_label}",
+                            ])
                     if not target_id:
                         lines.append("\n특정 사용자 조회: /입퇴장 사용자ID 또는 /입퇴장 @사용자")
                     reply_parts.append("\n".join(lines)[:MAX_REPLY_CHARS])
