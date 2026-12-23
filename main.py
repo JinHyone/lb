@@ -29,7 +29,7 @@ from linebot.v3.webhooks import MessageEvent
 
 load_dotenv()
 
-from linebot_app import database
+from linebot_app import database, reports
 from linebot_app.commands import parse_command
 from linebot_app.group_names import group_name_for
 from linebot_app.database import db_connect
@@ -284,11 +284,7 @@ async def display_name_for(
         name = field(profile, "display_name", "displayName")
         if name:
             async with db_connect() as db:
-                await db.execute(
-                    "UPDATE users SET display_name=?, display_name_updated_at=? WHERE user_id=?",
-                    (name, iso_now(), user_id),
-                )
-                await db.commit()
+                await reports.save_name(db, user_id, name)
             return name
     except Exception as exc:
         log.debug("사용자 %s의 프로필을 조회할 수 없습니다: %s", user_id, exc)
@@ -305,10 +301,12 @@ async def lifespan(app: FastAPI):
     client, app.state.line_api, app.state.line_blob_api = create_line_clients(CHANNEL_ACCESS_TOKEN)
 
     task = start_cleanup_task()
+    weekly_task = asyncio.create_task(reports.weekly_loop(app.state.line_api))
 
     try:
         yield
     finally:
+        await stop_task(weekly_task)
         await stop_task(task)
         await close_line_client(client)
         await database.close_pool()
@@ -635,7 +633,41 @@ async def callback(request: Request):
             continue
 
         # 명령어 처리: 답장은 아래 공통 처리 구간에서 한 번에 전송한다.
-        if command == "main_room_settings":
+        if command in {"user_report", "nickname_report", "activity_report", "weekly_report"}:
+            payload = None
+            if not elevated_admin:
+                reply_parts.append("🔒 관리자 전용 명령어입니다.")
+            elif command in {"user_report", "nickname_report"}:
+                if len(targets) != 1:
+                    reply_parts.append("조회할 사용자를 정확히 한 명 멘션해 주세요.")
+                else:
+                    target = targets[0]
+                    name = await display_name_for(source_type, raw_chat_id, target, api, force_refresh=True) or "이름 미확인"
+                    payload = await (reports.profile(chat_id,target,name) if command == "user_report" else reports.history(target,name))
+            elif command == "activity_report":
+                parts = stripped.split()
+                if len(parts)>3 or (len(parts)==3 and (not parts[2].isdigit() or not 1<=int(parts[2])<=90)):
+                    reply_parts.append("사용법: /통계 시간대 [1~90일]")
+                else:
+                    payload = await reports.activity(chat_id,await group_name_for(chat_id,api) or "현재 대화방",int(parts[2]) if len(parts)==3 else 7)
+            elif stripped in {"/주간보고 설정 켜기", "/주간보고 설정 끄기"}:
+                async with db_connect() as db:
+                    await reports.put(db,"weekly_enabled","true" if stripped.endswith("켜기") else "false")
+                reply_parts.append("주간 자동 보고서 설정을 변경했습니다. 본방에서 월요일에 발송됩니다.")
+            elif stripped == "/주간보고":
+                async with db_connect() as db:
+                    main = await reports.meta(db,"main_stats_room")
+                if not main: reply_parts.append("/본방설정으로 본방을 먼저 지정해 주세요.")
+                else: payload = await reports.weekly(main,await group_name_for(main,api) or "본방")
+            else:
+                reply_parts.append("사용법: /주간보고 또는 /주간보고 설정 켜기/끄기")
+            if payload:
+                try:
+                    await api.reply_message(ReplyMessageRequest(reply_token=event.reply_token,messages=[reports.message(payload)]))
+                except Exception:
+                    log.exception("Flex 보고서 전송 실패")
+                continue
+        elif command == "main_room_settings":
             if not elevated_admin:
                 reply_parts.append("🔒 본방 설정은 방장과 관리자만 사용할 수 있어요.")
             elif source_type not in {"group", "room"}:
@@ -665,6 +697,13 @@ async def callback(request: Request):
                 "• /통계 전체 · /통계 대화방 — 관리자 전용\n"
                 "• /본방설정 — 현재 대화방을 통계 본방으로 지정 (관리자 전용)\n"
                 "• /본방설정 해제 — 본방 집계 중지 (관리자 전용)\n\n"
+                "📈 상세 분석 (관리자 전용)\n"
+                "• /유저 @사용자 — 사용자 종합 정보\n"
+                "• /닉변 @사용자 — 최근 닉네임 변경 기록\n"
+                "• /통계 시간대 [일수] — 시간대별 활동 (기본 7일, 최대 90일)\n"
+                "• /주간보고 — 지난주 본방 보고서\n"
+                "• /주간보고 설정 켜기/끄기 — 월요일 자동 발송\n"
+                "※ 상세 분석은 보존된 메시지 기준입니다.\n\n"
                 "⚖️ 경고 관리 (관리자 전용)\n"
                 "• /경고 @사용자 — 경고 부여 / /경고 취소 @사용자 — 경고 취소\n"
                 "• /경고 — 경고 현황 / /경고주의 — 경고 기준 도달 사용자\n"

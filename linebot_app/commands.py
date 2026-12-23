@@ -115,6 +115,11 @@ def parse_command(text: str) -> ParsedCommand:
     if main_room_match:
         command = "main_room_settings"
 
+    if re.fullmatch(r"/유저(?:\s+.+)?", text): command = "user_report"
+    if re.fullmatch(r"/닉변(?:\s+.+)?", text): command = "nickname_report"
+    if re.fullmatch(r"/통계\s+시간대(?:\s+.*)?", text): command = "activity_report"
+    if re.fullmatch(r"/주간보고(?:\s+.*)?", text): command = "weekly_report"
+
     return ParsedCommand(
         name=command,
         stats_day_offset=stats_day_offset,
