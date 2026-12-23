@@ -21,7 +21,7 @@ def build_help(activity_standard: str, *, admin=False, granted=(), section='') -
             if matches: return '\n'.join(['명령어 검색', *matches])
             return '조회할 수 있는 도움말: ' + ', '.join(visible)
         lines = [f'{section} 도움말', *visible[section]]
-        if section == '분석': lines.append('본방의 남아 있는 채팅 기록을 분석해요. 기간별 비교 그래프와 시간대별 활동 분포를 제공해요.')
+        if section == '분석': lines.append('본방의 남아 있는 채팅 기록을 분석해요. 핵심 지표, 기간별 비교 그래프, 활동 순위 5명과 시간대별 활동 분포를 이미지로 제공해요.')
         if section == '관리' and allowed('low_activity'): lines.append('현재 소통 기준: ' + activity_standard)
         if section == '설정': lines.append('설정 확인: /설정 본방 확인 · /설정 관리자방 확인 · /설정 주간보고 확인 · /설정 소통 확인 · /설정 환영 확인 · /설정 역할 확인 · /설정 권한 확인\n자동 주간 보고는 본방·관리자방 지정 후 켜면 월요일에 지난주 결과를 발송해요.')
         return '\n'.join(lines)

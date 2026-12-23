@@ -462,7 +462,7 @@ async def callback(request: Request):
                                 welcome_lines.append(welcome_text)
                         except Exception:
                             log.exception("입장 환영 문구를 준비하지 못했습니다.")
-#앙
+
             if welcome_lines:
                 try:
                     welcome_message = TextMessage(text="\n\n".join(welcome_lines)[:MAX_REPLY_CHARS])

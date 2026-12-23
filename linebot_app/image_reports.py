@@ -6,6 +6,9 @@ from .config import settings
 NAVY='#172B40'; GRAY='#64748B'; GREEN='#15803D'; BG='#F1F5F9'
 from .report_text import draw_text
 def render(p):
+    if p['kind'] in ('weekly','activity'):
+        from .minimal_reports import render_analysis
+        return render_analysis(p)
     kind=p['kind']; a=p['args']; h=1040 if kind=='weekly' else 950 if kind=='activity' else 760 if kind!='history' else max(300,160+len(a[1])*76)
     im=Image.new('RGB',(1200,h),BG); d=ImageDraw.Draw(im)
     def txt(x,y,s,size=25,color=NAVY,anchor='la',limit=None):
