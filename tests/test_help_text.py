@@ -12,6 +12,6 @@ class HelpTests(unittest.TestCase):
             self.assertIsNotNone(parse_command(command).name)
         for removed in ('/통계 이번주', '/통계 한달', '/통계 시간대', '/주간보고'):
             self.assertNotIn(removed, text)
-        self.assertIn('본방의 보존된 유효 채팅', text)
+        self.assertIn('본방의 남아 있는 채팅 기록', text)
         self.assertIn('테스트 기준', text)
         self.assertLess(len(text), 4500)

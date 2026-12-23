@@ -39,7 +39,7 @@ async def profile(chat,user,name,room_name="본방"):
     daily=[((start+timedelta(days=i)).strftime('%m/%d'),sum(t.date()==start+timedelta(days=i) for _,t in data)) for i in range(7)]
     first=next((r['occurred_at'] for r in membership if r['event_type']=='joined'),None)
     last=max((t for _,t in data),default=None)
-    metrics=[('오늘 채팅',f'{daily[-1][1]:,}개'),('보존 기간 누적',f'{len(data):,}개'),('최근 7일',f'{sum(v for _,v in daily):,}개'),('일평균',f'{sum(v for _,v in daily)/7:.1f}개'),('마지막 유효 채팅',last.strftime('%m/%d %H:%M') if last else '기록 없음'),('누적 경고',warnings[0]['n']),('본방 입장',sum(r['event_type']=='joined' for r in membership)),('본방 퇴장',sum(r['event_type']=='left' for r in membership)),('닉네임 변경',changes[0]['n']),('본방 최초 입장',datetime.fromisoformat(first).astimezone(TZ).strftime('%Y.%m.%d') if first else '기록 없음')]
+    metrics=[('오늘 채팅',f'{daily[-1][1]:,}개'),('기록된 채팅',f'{len(data):,}개'),('최근 7일',f'{sum(v for _,v in daily):,}개'),('하루 평균',f'{sum(v for _,v in daily)/7:.1f}개'),('마지막 활동',last.strftime('%m/%d %H:%M') if last else '기록 없음'),('경고 횟수',warnings[0]['n']),('본방 입장',sum(r['event_type']=='joined' for r in membership)),('본방 퇴장',sum(r['event_type']=='left' for r in membership)),('닉네임 변경',changes[0]['n']),('본방 최초 입장',datetime.fromisoformat(first).astimezone(TZ).strftime('%Y.%m.%d') if first else '기록 없음')]
     return images.payload("profile",name,metrics,daily,room_name=room_name)
 async def history(user,name):
     async with db_connect() as db: data=await rows(db,'SELECT old_name,new_name,changed_at FROM nickname_history WHERE user_id=? ORDER BY id DESC LIMIT 15',user)

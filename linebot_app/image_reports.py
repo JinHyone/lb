@@ -28,11 +28,11 @@ def render(p):
         for i,(k,v) in enumerate(m[4:]): txt(706,330+i*60,k,23,GRAY); txt(1158,330+i*60,v,24,NAVY,'ra',220)
     elif kind=='history':
         name,records=a; header('닉네임 변경 기록',name+' · 최근 '+str(len(records))+'건')
-        if not records: txt(45,175,'감지된 변경 기록이 없습니다.',30)
+        if not records: txt(45,175,'변경 기록이 없습니다.',30)
         for i,r in enumerate(records):
             y=135+i*76; card(20,y,1160,68); txt(42,y+10,r['old_name'],26,GRAY,limit=330); txt(390,y+10,'→',26,GREEN); txt(440,y+10,r['new_name'],26,limit=370); txt(1155,y+12,r['changed_at'],22,GRAY,'ra')
     elif kind=='activity':
-        name,days,counts,heat=a; header('시간대별 활동 분석',f'{name} · 최근 {days}일 · KST'); total=sum(counts); mx=max(counts)
+        name,days,counts,heat=a; header('시간대별 활동 분석',f'{name} · 최근 {days}일'); total=sum(counts); mx=max(counts)
         metric(20,135,570,'최다 활동 시간대',f'{counts.index(mx)*3:02d}~{counts.index(mx)*3+3:02d}시' if total else '기록 없음'); metric(610,135,570,'전체 채팅',f'{total:,}개')
         card(20,250,560,480); txt(40,270,'시간대별 채팅량',30)
         for i,v in enumerate(counts):

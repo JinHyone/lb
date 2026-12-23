@@ -13,13 +13,13 @@ def bar(label,n,maximum):
     track=box([box([{'type':'filler'}],height='10px',width=f'{width}%',backgroundColor=GREEN,cornerRadius='4px')] if width else [{'type':'filler'}],height='10px',backgroundColor='#E2E8F0',cornerRadius='4px')
     return box([row(label,f'{n:,}개'),track],spacing='xs')
 def bubble(title,subtitle,items):
-    return {'type':'bubble','size':'giga','header':box([text(title,'xl','#FFFFFF',True),text(subtitle,'xs','#B7C8D9')],backgroundColor=NAVY,paddingAll='20px',spacing='sm'),'body':box(items,spacing='md',paddingAll='20px'),'footer':box([text('한국 시간 기준 · 관리자 전용','xs',GRAY)],backgroundColor='#F1F5F9')}
+    return {'type':'bubble','size':'giga','header':box([text(title,'xl','#FFFFFF',True),text(subtitle,'xs','#B7C8D9')],backgroundColor=NAVY,paddingAll='20px',spacing='sm'),'body':box(items,spacing='md',paddingAll='20px'),'footer':box([text('관리자 전용','xs',GRAY)],backgroundColor='#F1F5F9')}
 def profile(name,metrics,days):
     return bubble('사용자 종합 정보',name,[section('활동 정보'),*[row(k,v) for k,v in metrics[:5]],sep(),section('최근 7일 활동'),*[bar(k,v,max(n for _,n in days)) for k,v in days],sep(),section('관리 정보'),*[row(k,v) for k,v in metrics[5:]]])
 def history(name,records):
     items=[section(name),text(f'최근 변경 {len(records)}건 표시',color=GRAY)]
     for r in records: items += [sep(),text(f"{r['old_name']} → {r['new_name']}", 'md',bold=True),text(r['changed_at'], 'xs',GRAY)]
-    if not records: items.append(text('감지된 변경 기록이 없습니다.'))
+    if not records: items.append(text('변경 기록이 없습니다.'))
     return bubble('닉네임 변경 기록','최신 변경순',items)
 def activity(name,days,counts,heat):
     total=sum(counts); peak=max(counts); labels=[f'{i:02d}~{i+3:02d}시' for i in range(0,24,3)]

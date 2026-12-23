@@ -706,7 +706,7 @@ async def callback(request: Request):
                 counted = await set_main_stats_room(chat_id)
                 reply_parts.append(
                     "✅ 현재 대화방을 통계 본방으로 설정했어요.\n"
-                    "이 방의 기존 유효 채팅은 중복 없이 누적했고, 앞으로 본방에서 발생하는 채팅도 계속 누적해요.\n"
+                    "이 방의 기존 채팅 기록을 통계에 반영했으며, 앞으로도 본방 채팅을 집계해요.\n"
                     f"현재까지 이 방에서 반영된 메시지: {counted:,}개"
                 )
         elif command == "help":
