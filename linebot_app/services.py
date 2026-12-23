@@ -156,31 +156,28 @@ async def record_membership_event(event_id: str | None, chat_id: str, user_id: s
 
 
 async def membership_history(chat_id: str | None = None, user_id: str | None = None, limit: int = 30):
-    """Return membership events across all rooms, optionally filtered by user."""
+    """Return recent events scoped to a room and/or user; None means all rooms."""
+    conditions, params = [], []
+    if chat_id is not None:
+        conditions.append("chat_id=?")
+        params.append(chat_id)
+    if user_id is not None:
+        conditions.append("user_id=?")
+        params.append(user_id)
+    where = " WHERE " + " AND ".join(conditions) if conditions else ""
     async with db_connect() as db:
-        if user_id:
-            rows = await (await db.execute(
-                """SELECT user_id,event_type,occurred_at,chat_id,chat_name
-                   FROM membership_events WHERE user_id=?
-                   ORDER BY occurred_at DESC,id DESC LIMIT ?""",
-                (user_id, limit),
-            )).fetchall()
-            first = await (await db.execute(
-                """SELECT MIN(occurred_at) AS first_join FROM membership_events
-                   WHERE user_id=? AND event_type='joined'""",
-                (user_id,),
-            )).fetchone()
-            last = await (await db.execute(
-                """SELECT MAX(occurred_at) AS last_left FROM membership_events
-                   WHERE user_id=? AND event_type='left'""",
-                (user_id,),
-            )).fetchone()
-            return rows, (first["first_join"] if first else None), (last["last_left"] if last else None)
         rows = await (await db.execute(
-            """SELECT user_id,event_type,occurred_at,chat_id,chat_name
-               FROM membership_events ORDER BY occurred_at DESC,id DESC LIMIT ?""",
-            (limit,),
+            "SELECT user_id,event_type,occurred_at,chat_id,chat_name FROM membership_events"
+            + where + " ORDER BY occurred_at DESC,id DESC LIMIT ?",
+            (*params, limit),
         )).fetchall()
+        if user_id is not None:
+            summary = await (await db.execute(
+                "SELECT MIN(CASE WHEN event_type='joined' THEN occurred_at END) AS first_join, "
+                "MAX(CASE WHEN event_type='left' THEN occurred_at END) AS last_left "
+                "FROM membership_events" + where, tuple(params),
+            )).fetchone()
+            return rows, summary["first_join"], summary["last_left"]
         return rows, None, None
 
 
