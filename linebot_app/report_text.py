@@ -1,5 +1,7 @@
 """Mixed Korean and color emoji text, preserving grapheme clusters."""
 import os
+import unicodedata
+from fontTools.ttLib import TTFont
 from functools import lru_cache
 import regex
 from PIL import Image, ImageDraw, ImageFont
@@ -30,26 +32,67 @@ def emoji_tile(cluster,size):
         return tile
     except (OSError,ValueError): return None
 
+@lru_cache(maxsize=64)
+def coverage(path, index):
+    try:
+        with TTFont(path, fontNumber=index, lazy=True) as tt:
+            return frozenset(tt.getBestCmap() or {})
+    except (OSError, ValueError, KeyError):
+        return frozenset()
+
+@lru_cache(maxsize=64)
+def fallback_fonts(size):
+    paths = [ROOT/'fonts'/'STIXTwoMath-Regular.ttf',
+             ROOT/'fonts'/'NotoSansSymbols2-Regular.ttf',
+             ROOT/'fonts'/'NotoSansCJKkr-Regular.otf',
+             '/usr/share/fonts/truetype/noto/NotoSansMath-Regular.ttf',
+             '/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf',
+             '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc']
+    result = []
+    for path in paths:
+        try:
+            result.append(ImageFont.truetype(str(path), size, index=1 if str(path).endswith('.ttc') else 0))
+        except OSError:
+            pass
+    return tuple(result)
+
+def supports(f, cluster):
+    cmap = coverage(str(f.path), f.index)
+    return all(ord(c) in cmap or c in '\u200d\ufe0e\ufe0f' for c in cluster)
+
+@lru_cache(maxsize=4096)
+def choose_text(cluster, size):
+    primary = font(size, bold=size>=30)
+    fonts = (primary,) + fallback_fonts(size)
+    for candidate in (cluster, unicodedata.normalize('NFKC', cluster)):
+        for f in fonts:
+            if supports(f, candidate):
+                return candidate, f
+    return '[?]', primary
+
 def draw_text(im,x,y,value,size,color,anchor='la',limit=None):
     d=ImageDraw.Draw(im); f=font(size,bold=size>=30)
-    clusters=regex.findall(r'\X',str(value).replace('\n',' '))
     parts=[]
-    for c in clusters:
-        if EMOJI.search(c):
-            tile=emoji_tile(c,size)
-            parts.append((tile if tile is not None else '[이모지]', size if tile is not None else d.textlength('[이모지]',font=f)))
-        else: parts.append((c,d.textlength(c,font=f)))
-    width=sum(w for _,w in parts)
+    for c in regex.findall(r'\X',str(value).replace('\n',' ')):
+        tile=emoji_tile(c,size) if EMOJI.search(c) else None
+        if tile is not None:
+            parts.append((tile,None,size))
+        else:
+            text, face=choose_text(c,size)
+            if text=='[?]' and EMOJI.search(c): text='[이모지]'
+            parts.append((text,face,d.textlength(text,font=face)))
+    width=sum(w for _,_,w in parts)
     if limit is not None and width>limit:
         ell=d.textlength('…',font=f)
         while parts and width+ell>limit:
-            width-=parts.pop()[1]
-        parts.append(('…',ell)); width+=ell
+            width-=parts.pop()[2]
+        if ell<=limit:
+            parts.append(('…',f,ell)); width+=ell
     if anchor[0]=='r': x-=width
     elif anchor[0]=='m': x-=width/2
-    # Match the original Pillow vertical anchor for text; align emoji to ink center.
     bbox=f.getbbox('한',anchor='l'+anchor[1]); center=y+(bbox[1]+bbox[3])/2
-    for item,w in parts:
+    baseline=y+(f.getmetrics()[0] if anchor[1]=='a' else 0)
+    for item,face,w in parts:
         if isinstance(item,Image.Image): im.paste(item,(round(x+(w-item.width)/2),round(center-item.height/2)),item)
-        else: d.text((x,y),item,font=f,fill=color,anchor='l'+anchor[1])
+        else: d.text((x,baseline),item,font=face,fill=color,anchor='ls')
         x+=w

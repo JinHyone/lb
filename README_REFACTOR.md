@@ -95,3 +95,5 @@ REPORT_FONT_BOLD_PATH는 선택적 굵은 글꼴 경로입니다. 시스템 Noto
 기능·명령어·권한·집계 범위·설정 변경 시 `linebot_app/help_text.py`의 실제 `/도움말` 및 README를 함께 갱신하고 테스트한다.
 
 `/멘션`과 `/데이터베이스`는 실제 기능을 유지하되 공개 도움말에는 표시하지 않는다.
+
+보고서의 장식체 및 특수 유니코드는 fontTools cmap 검사로 Pretendard → STIX Two Math → Noto Symbols 2 → Noto CJK 순서의 대체 폰트를 선택합니다. 미지원 문자는 NFKC 정규화 후 재시도하며 원본 DB 문자열은 변경하지 않습니다. 선택 폰트 다운로드 실패는 빌드를 중단하지 않습니다. 기존 Build Command를 유지하세요.

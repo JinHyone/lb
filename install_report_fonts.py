@@ -48,3 +48,29 @@ except OSError:
             temp.unlink(missing_ok=True)
     else:
         print('WARNING: optional emoji font unavailable; reports use [이모지] fallback.')
+
+# Optional scalable Unicode fallback fonts; never block deployment.
+for name, urls in {
+    'STIXTwoMath-Regular.ttf': ('https://raw.githubusercontent.com/google/fonts/main/ofl/stixtwomath/STIXTwoMath-Regular.ttf',),
+    'NotoSansSymbols2-Regular.ttf': ('https://raw.githubusercontent.com/google/fonts/main/ofl/notosanssymbols2/NotoSansSymbols2-Regular.ttf',),
+    'NotoSansCJKkr-Regular.otf': ('https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/OTF/Korean/NotoSansCJKkr-Regular.otf',),
+}.items():
+    target = root / name
+    temp = target.with_suffix('.tmp')
+    try:
+        ImageFont.truetype(str(target), 24)
+        continue
+    except OSError:
+        pass
+    for url in urls:
+        try:
+            with urlopen(url, timeout=30) as response:
+                temp.write_bytes(response.read())
+            ImageFont.truetype(str(temp), 24)
+            temp.replace(target)
+            print('Installed', name)
+            break
+        except (OSError, ValueError) as exc:
+            print(f'Optional font unavailable: {name}: {exc}')
+        finally:
+            temp.unlink(missing_ok=True)
