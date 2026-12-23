@@ -54,7 +54,7 @@ def parse_command(text: str) -> ParsedCommand:
     stats_day_offset = int(stats_match.group(1)) if stats_match else 0
     if stats_match:
         command = "stats day"
-    elif command is None and re.fullmatch(r"/통계\s+(.+)", text):
+    elif command is None and re.fullmatch(r"/통계\s+@.+", text):
         command = "stats user"
     elif re.match(r"^/경고(?:\s|$)", text):
         command = "warnings"
@@ -117,8 +117,10 @@ def parse_command(text: str) -> ParsedCommand:
 
     if re.fullmatch(r"/유저(?:\s+.+)?", text): command = "user_report"
     if re.fullmatch(r"/닉변(?:\s+.+)?", text): command = "nickname_report"
-    if re.fullmatch(r"/통계\s+시간대(?:\s+.*)?", text): command = "activity_report"
-    if re.fullmatch(r"/주간보고(?:\s+.*)?", text): command = "weekly_report"
+    if re.fullmatch(r"/분석\s+시간대(?:\s+.*)?", text): command = "activity_report"
+    elif re.fullmatch(r"/(?:분석|주간보고)(?:\s+.*)?", text): command = "weekly_report"
+
+    if re.fullmatch(r"/관리자방설정(?:\s+.*)?", text): command = "admin_report_room"
 
     return ParsedCommand(
         name=command,

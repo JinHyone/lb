@@ -30,4 +30,4 @@ def activity(name,days,counts,heat):
     return bubble('시간대별 활동 분석',f'{name} · 최근 {days}일',items)
 def weekly(name,period,total,previous,users,days,top,joins,leaves,warnings):
     change=f'{(total-previous)/previous:+.1%}' if previous else '비교 기준 없음'
-    return bubble('주간 활동 보고서',f'{name} · {period}',[text(f'{total:,}개','xxl',GREEN,True),row('지난주 대비',change),row('활동 인원',f'{users}명'),sep(),section('요일별 활동량'),*[bar(k,v,max(n for _,n in days)) for k,v in days],sep(),section('활동 TOP 3'),*[row(k,f'{v:,}개') for k,v in top],sep(),section('그룹 변동'),row('입장',joins),row('퇴장',leaves),row('경고',warnings)])
+    return bubble('주간 활동 분석',f'{name} · {period}',[text(f'{total:,}개','xxl',GREEN,True),row('지난주 대비',change),row('활동 인원',f'{users}명'),sep(),section('요일별 활동량'),*[bar(k,v,max(n for _,n in days)) for k,v in days],sep(),section('활동 TOP 3'),*[row(k,f'{v:,}개') for k,v in top],sep(),section('그룹 변동'),row('입장',joins),row('퇴장',leaves),row('경고',warnings)])

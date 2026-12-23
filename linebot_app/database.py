@@ -9,6 +9,9 @@ import asyncpg
 from .config import settings
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS report_images (
+ token TEXT PRIMARY KEY, image_data BYTEA NOT NULL, expires_at BIGINT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS users (
   user_id TEXT PRIMARY KEY,
   first_seen TEXT NOT NULL,

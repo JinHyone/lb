@@ -633,10 +633,22 @@ async def callback(request: Request):
             continue
 
         # 명령어 처리: 답장은 아래 공통 처리 구간에서 한 번에 전송한다.
-        if command in {"user_report", "nickname_report", "activity_report", "weekly_report"}:
+        if command in {"user_report", "nickname_report", "activity_report", "weekly_report", "admin_report_room"}:
             payload = None
             if not elevated_admin:
                 reply_parts.append("🔒 관리자 전용 명령어입니다.")
+            elif command == "admin_report_room":
+                async with db_connect() as db:
+                    if stripped == "/관리자방설정 해제":
+                        await db.execute("DELETE FROM bot_metadata WHERE key=?",("admin_report_room",))
+                        reply_parts.append("관리자방 설정을 해제했습니다. 자동 분석 발송이 중단됩니다.")
+                    elif stripped == "/관리자방설정 확인":
+                        room = await reports.meta(db,"admin_report_room")
+                        reply_parts.append((await group_name_for(room,api) or room) if room else "관리자방 미설정")
+                    elif stripped == "/관리자방설정" and source_type in {"group","room"}:
+                        await reports.put(db,"admin_report_room",chat_id)
+                        reply_parts.append("현재 방을 주간 분석 수신 관리자방으로 지정했습니다.")
+                    else: reply_parts.append("사용법: 그룹에서 /관리자방설정 또는 확인/해제")
             elif command in {"user_report", "nickname_report"}:
                 if len(targets) != 1:
                     reply_parts.append("조회할 사용자를 정확히 한 명 멘션해 주세요.")
@@ -647,25 +659,25 @@ async def callback(request: Request):
             elif command == "activity_report":
                 parts = stripped.split()
                 if len(parts)>3 or (len(parts)==3 and (not parts[2].isdigit() or not 1<=int(parts[2])<=90)):
-                    reply_parts.append("사용법: /통계 시간대 [1~90일]")
+                    reply_parts.append("사용법: /분석 시간대 [1~90일]")
                 else:
                     payload = await reports.activity(chat_id,await group_name_for(chat_id,api) or "현재 대화방",int(parts[2]) if len(parts)==3 else 7)
-            elif stripped in {"/주간보고 설정 켜기", "/주간보고 설정 끄기"}:
+            elif stripped in {"/분석 설정 켜기", "/분석 설정 끄기", "/주간보고 설정 켜기", "/주간보고 설정 끄기"}:
                 async with db_connect() as db:
                     await reports.put(db,"weekly_enabled","true" if stripped.endswith("켜기") else "false")
-                reply_parts.append("주간 자동 보고서 설정을 변경했습니다. 본방에서 월요일에 발송됩니다.")
-            elif stripped == "/주간보고":
+                reply_parts.append("주간 자동 분석 설정을 변경했습니다. 관리자방이 지정되어 있으면 월요일에 발송됩니다.")
+            elif stripped in {"/분석", "/분석 지난주", "/분석 이번주", "/분석 이번 주", "/분석 한달", "/분석 한 달", "/주간보고"}:
                 async with db_connect() as db:
                     main = await reports.meta(db,"main_stats_room")
                 if not main: reply_parts.append("/본방설정으로 본방을 먼저 지정해 주세요.")
-                else: payload = await reports.weekly(main,await group_name_for(main,api) or "본방")
+                else: payload = await reports.weekly(main,await group_name_for(main,api) or "본방", "last" if stripped in {"/분석", "/분석 지난주", "/주간보고"} else "current" if stripped in {"/분석 이번주", "/분석 이번 주"} else "month")
             else:
-                reply_parts.append("사용법: /주간보고 또는 /주간보고 설정 켜기/끄기")
+                reply_parts.append("사용법: /분석 [지난주/이번주/한달] 또는 /분석 시간대 [일수], /분석 설정 켜기/끄기")
             if payload:
                 try:
-                    await api.reply_message(ReplyMessageRequest(reply_token=event.reply_token,messages=[reports.message(payload)]))
+                    await api.reply_message(ReplyMessageRequest(reply_token=event.reply_token,messages=[await reports.message(payload)]))
                 except Exception:
-                    log.exception("Flex 보고서 전송 실패")
+                    log.exception("이미지 보고서 전송 실패")
                 continue
         elif command == "main_room_settings":
             if not elevated_admin:
@@ -700,9 +712,11 @@ async def callback(request: Request):
                 "📈 상세 분석 (관리자 전용)\n"
                 "• /유저 @사용자 — 사용자 종합 정보\n"
                 "• /닉변 @사용자 — 최근 닉네임 변경 기록\n"
-                "• /통계 시간대 [일수] — 시간대별 활동 (기본 7일, 최대 90일)\n"
-                "• /주간보고 — 지난주 본방 보고서\n"
-                "• /주간보고 설정 켜기/끄기 — 월요일 자동 발송\n"
+                "• /분석 시간대 [일수] — 시간대별 활동 (기본 7일, 최대 90일)\n"
+                "• /분석 [지난주] — 지난주 본방 활동 분석\n"
+                "• /분석 이번주 /분석 한달 — 본방 기간 분석 (관리자 전용)\n"
+                "• /관리자방설정 [확인/해제] — 분석 수신방 지정 (관리자 전용)\n"
+                "• /분석 설정 켜기/끄기 — 월요일 관리자방 자동 발송\n"
                 "※ 상세 분석은 보존된 메시지 기준입니다.\n\n"
                 "⚖️ 경고 관리 (관리자 전용)\n"
                 "• /경고 @사용자 — 경고 부여 / /경고 취소 @사용자 — 경고 취소\n"
@@ -1380,3 +1394,11 @@ async def admin_cleanup(request: Request):
         raise HTTPException(status_code=403, detail="관리자 인증에 실패했습니다.")
     await cleanup_old_data()
     return {"status": "ok", "retention_days": RETENTION_DAYS}
+
+@app.get("/report-images/{token}", include_in_schema=False)
+async def report_image(token: str):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{43}",token): raise HTTPException(404)
+    async with db_connect() as db:
+        row=await (await db.execute("SELECT image_data FROM report_images WHERE token=? AND expires_at>?",(token,int(time.time())))).fetchone()
+    if not row: raise HTTPException(404)
+    return Response(content=bytes(row[0]),media_type="image/png",headers={"Cache-Control":"private, no-store"})

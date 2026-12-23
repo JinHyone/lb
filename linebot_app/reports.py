@@ -7,7 +7,7 @@ from .database import db_connect
 from .stats_filter import is_countable_message
 from .line_utils import iso_now
 from .group_names import group_name_for
-from . import flex_reports as flex
+from . import image_reports as images
 TZ=ZoneInfo(settings.timezone)
 log=logging.getLogger(__name__)
 def today(): return datetime.now(TZ).date()
@@ -40,27 +40,29 @@ async def profile(chat,user,name):
     first=next((r['occurred_at'] for r in membership if r['event_type']=='joined'),None)
     last=max((t for _,t in data),default=None)
     metrics=[('오늘 채팅',f'{daily[-1][1]:,}개'),('보존 기간 누적',f'{len(data):,}개'),('최근 7일',f'{sum(v for _,v in daily):,}개'),('일평균',f'{sum(v for _,v in daily)/7:.1f}개'),('마지막 유효 채팅',last.strftime('%m/%d %H:%M') if last else '기록 없음'),('누적 경고',warnings[0]['n']),('본방 입장',sum(r['event_type']=='joined' for r in membership)),('본방 퇴장',sum(r['event_type']=='left' for r in membership)),('닉네임 변경',changes[0]['n']),('본방 최초 입장',datetime.fromisoformat(first).astimezone(TZ).strftime('%Y.%m.%d') if first else '기록 없음')]
-    return flex.profile(name,metrics,daily)
+    return images.payload("profile",name,metrics,daily)
 async def history(user,name):
     async with db_connect() as db: data=await rows(db,'SELECT old_name,new_name,changed_at FROM nickname_history WHERE user_id=? ORDER BY id DESC LIMIT 15',user)
-    return flex.history(name,[dict(r,changed_at=datetime.fromisoformat(r['changed_at']).astimezone(TZ).strftime('%Y.%m.%d %H:%M')) for r in data])
+    return images.payload("history",name,[dict(r,changed_at=datetime.fromisoformat(r['changed_at']).astimezone(TZ).strftime('%Y.%m.%d %H:%M')) for r in data])
 async def activity(chat,name,days):
     async with db_connect() as db: data=await messages(db,chat,today()-timedelta(days=days-1),today()+timedelta(days=1))
     heat=[[0]*8 for _ in range(7)]
     for _,t in data: heat[t.weekday()][t.hour//3]+=1
-    return flex.activity(name,days,[sum(r[i] for r in heat) for i in range(8)],heat)
-async def weekly(chat,name):
+    return images.payload("activity",name,days,[sum(r[i] for r in heat) for i in range(8)],heat)
+async def weekly(chat,name,period="last"):
     from collections import Counter
     end=today()-timedelta(days=today().weekday()); start=end-timedelta(days=7)
+    if period=="current": start=end; end=today()+timedelta(days=1)
+    elif period=="month": end=today()+timedelta(days=1); start=end-timedelta(days=30)
+    span=(end-start).days
     async with db_connect() as db:
-        data=await messages(db,chat,start,end); previous=await messages(db,chat,start-timedelta(days=7),start)
+        data=await messages(db,chat,start,end); previous=await messages(db,chat,start-timedelta(days=span),start)
         membership=await rows(db,'SELECT event_type,COUNT(*) AS n FROM membership_events WHERE chat_id=? AND occurred_at>=? AND occurred_at<? GROUP BY event_type',chat,stamp(start),stamp(end))
         warnings=await rows(db,'SELECT COUNT(*) AS n FROM moderation_warnings WHERE chat_id=? AND created_at>=? AND created_at<?',chat,stamp(start),stamp(end))
     counts=Counter(r['user_id'] for r,_ in data); names={r['user_id']:r['display_name'] or '이름 미확인' for r,_ in data}; events={r['event_type']:r['n'] for r in membership}
-    return flex.weekly(name,f'{start} ~ {end-timedelta(days=1)}',len(data),len(previous),len(counts),[(k,sum(t.weekday()==i for _,t in data)) for i,k in enumerate('월화수목금토일')],[(names[u],n) for u,n in counts.most_common(3)],events.get('joined',0),events.get('left',0),warnings[0]['n'])
-def message(payload):
-    from linebot.v3.messaging import FlexMessage, FlexBubble
-    return FlexMessage(alt_text=payload['header']['contents'][0]['text'],contents=FlexBubble.from_dict(payload))
+    return images.payload("weekly",name,f'{start} ~ {end-timedelta(days=1)}',len(data),len(previous),len(counts),[((start+timedelta(days=i)).strftime('%m/%d'),sum(start+timedelta(days=i)<=t.date()<start+timedelta(days=min(i+step,span)) for _,t in data)) for step in [5 if span>7 else 1] for i in range(0,span,step)],[(names[u],n) for u,n in counts.most_common(3)],events.get('joined',0),events.get('left',0),warnings[0]['n'],title={'last':'주간 활동 분석','current':'이번 주 활동 분석','month':'최근 30일 활동 분석'}[period])
+async def message(payload):
+    return await images.message(payload)
 async def weekly_loop(api):
     from linebot.v3.messaging import PushMessageRequest
     while True:
@@ -68,8 +70,8 @@ async def weekly_loop(api):
             now=datetime.now(TZ)
             if now.weekday()==0:
                 async with db_connect() as db:
-                    chat=await meta(db,'main_stats_room'); enabled=await meta(db,'weekly_enabled'); key=f'weekly_sent:{now.date()}:{chat}'
-                    if chat and enabled=='true' and not await meta(db,key):
+                    chat=await meta(db,'main_stats_room'); destination=await meta(db,'admin_report_room'); enabled=await meta(db,'weekly_enabled'); key=f'weekly_sent:{now.date()}:{chat}'
+                    if chat and destination and enabled=='true' and not await meta(db,key):
                         # Claim before sending to avoid duplicate pushes across workers/restarts.
                         claim=await db.execute('INSERT INTO bot_metadata(key,value) VALUES(?,?) ON CONFLICT DO NOTHING RETURNING key',(key,'claimed'))
                         claimed=bool(await claim.fetchone())
@@ -78,7 +80,7 @@ async def weekly_loop(api):
                 if claimed:
                     try:
                         name=await group_name_for(chat,api) or '본방'
-                        await api.push_message(PushMessageRequest(to=chat.split(':',1)[1],messages=[message(await weekly(chat,name))]))
+                        await api.push_message(PushMessageRequest(to=destination.split(':',1)[1],messages=[await message(await weekly(chat,name))]))
                     except Exception:
                         async with db_connect() as db:
                             await db.execute('DELETE FROM bot_metadata WHERE key=?',(key,))
@@ -86,5 +88,5 @@ async def weekly_loop(api):
                     async with db_connect() as db:
                         await put(db,key,'sent')
         except asyncio.CancelledError: raise
-        except Exception: log.exception('주간 보고서 발송 실패')
+        except Exception: log.exception('주간 분석 발송 실패')
         await asyncio.sleep(60)
