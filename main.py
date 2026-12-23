@@ -38,7 +38,7 @@ from linebot_app.line_utils import (
 from linebot_app.services import (
     claim_pending_mentions, cleanup_old_data, finish_claim, low_activity_users,
     membership_history, record_event, record_membership_event, statistics,
-    warning_count,
+    set_main_stats_room, warning_count,
 )
 
 
@@ -240,7 +240,7 @@ async def format_stats(title, stats, source_type=None, chat_raw_id=None, api=Non
             user_id = row["user_id"]
             name = None
             if api is not None:
-                name = await display_name_for(source_type or "user", chat_raw_id, user_id, api, force_refresh=True)
+                name = await display_name_for(source_type or "user", chat_raw_id, user_id, api)
             medal = medals[i] if i < len(medals) else f"{i + 1}."
             lines.append(f"{medal} {name or user_id}  ·  {row['count']:,}개")
     return "\n".join(lines)
@@ -505,6 +505,7 @@ async def callback(request: Request):
         keyword_settings_argument = parsed.keyword_settings_argument
         permission_settings_argument = parsed.permission_settings_argument
         welcome_settings_argument = parsed.welcome_settings_argument
+        main_room_settings_argument = parsed.main_room_settings_argument
 
         # 방장/관리자는 상위 운영자이며, 부방장 및 일반 역할의 명령 권한은
         # bot_metadata의 role_permissions JSON 설정으로 개별 제어한다.
@@ -625,16 +626,35 @@ async def callback(request: Request):
             continue
 
         # 명령어 처리: 답장은 아래 공통 처리 구간에서 한 번에 전송한다.
-        if command == "help":
+        if command == "main_room_settings":
+            if not elevated_admin:
+                reply_parts.append("🔒 본방 설정은 방장과 관리자만 사용할 수 있어요.")
+            elif source_type not in {"group", "room"}:
+                reply_parts.append("❌ 그룹 또는 오픈채팅방에서만 본방을 설정할 수 있어요.")
+            elif main_room_settings_argument == "해제":
+                await set_main_stats_room(None)
+                reply_parts.append("✅ 본방 설정을 해제했어요. 다시 설정할 때까지 통계 채팅은 집계되지 않아요.")
+            elif main_room_settings_argument:
+                reply_parts.append("사용법: /본방설정 또는 /본방설정 해제")
+            else:
+                counted = await set_main_stats_room(chat_id)
+                reply_parts.append(
+                    "✅ 현재 대화방을 통계 본방으로 설정했어요.\n"
+                    "이 방의 기존 유효 채팅은 중복 없이 누적했고, 앞으로 본방에서 발생하는 채팅도 계속 누적해요.\n"
+                    f"현재까지 이 방에서 반영된 메시지: {counted:,}개"
+                )
+        elif command == "help":
             reply_parts.append(
                 "📖 봇 명령어 안내\n"
                 "━━━━━━━━━━━━━━\n"
                 "• /도움말 — 명령어 목록 보기\n\n"
                 "📊 통계\n"
-                "• /통계 — 현재 대화방 통계\n"
+                "• /통계 — 본방 누적 통계\n"
                 "• /통계 나 — 내 활동 기록\n"
                 "• /통계 @사용자 — 특정 사용자 통계 (방장·관리자 전용)\n"
-                "• /통계 -1 — 어제 통계\n\n"
+                "• /통계 -1 — 어제 통계\n"
+                "• /본방설정 — 현재 대화방을 통계 본방으로 지정 (관리자 전용)\n"
+                "• /본방설정 해제 — 본방 집계 중지 (관리자 전용)\n\n"
                 "⚖️ 경고 관리 (관리자 전용)\n"
                 "• /경고 @사용자 — 경고 부여 / /경고 취소 @사용자 — 경고 취소\n"
                 "• /경고 — 경고 현황 / /경고주의 — 경고 기준 도달 사용자\n"
@@ -682,13 +702,9 @@ async def callback(request: Request):
                 async with db_connect() as db:
                     row = await (await db.execute(
                         """SELECT
-                               COUNT(*) AS total_count,
-                               COUNT(*) FILTER (
-                                   WHERE created_at >= ? AND created_at < ?
-                               ) AS today_count
-                           FROM messages
-                           WHERE user_id = ?""",
-                        (start_utc, end_utc, target_id),
+                               COALESCE((SELECT total_count FROM user_message_stats WHERE user_id=?),0) AS total_count,
+                               COALESCE((SELECT message_count FROM daily_user_message_stats WHERE user_id=? AND activity_date=?),0) AS today_count""",
+                        (target_id, target_id, local_start.date().isoformat()),
                     )).fetchone()
 
                 target_name = await display_name_for(
@@ -697,9 +713,8 @@ async def callback(request: Request):
                 total_count = int(row["total_count"] or 0)
                 today_count = int(row["today_count"] or 0)
                 reply_parts.append(
-                    f"👤 {target_name}의 활동 기록\n"
+                    f"👤 {target_name or '알 수 없음'}의 활동 기록\n"
                     "━━━━━━━━━━\n"
-                    f"사용자: {target_name or '알 수 없음'}\n"
                     f"💬 누적 채팅 수  {total_count:,}개\n"
                     f"📅 오늘 채팅 수  {today_count:,}개"
                 )
@@ -709,9 +724,9 @@ async def callback(request: Request):
             if offset > 365:
                 reply_parts.append("❌ 최대 365일 전까지 조회할 수 있어요.\n예: /통계 -7")
             else:
-                label = "현재 대화방 통계" if command != "stats day" else f"현재 대화방 {offset}일 전 통계"
+                label = "본방 누적 통계" if command != "stats day" else f"본방 {offset}일 전 통계"
                 reply_parts.append(await format_stats(
-                    label, await statistics(chat_id, offset), source_type, raw_chat_id, api
+                    label, await statistics(None, offset), source_type, raw_chat_id, api
                 ))
         elif command == "stats all":
             if can_use_admin_command:
@@ -735,16 +750,16 @@ async def callback(request: Request):
                 async with db_connect() as db:
                     row = await (await db.execute(
                         """SELECT
-                               COUNT(*) AS total_count,
-                               COUNT(*) FILTER (
-                                   WHERE created_at >= ? AND created_at < ?
-                               ) AS today_count
-                           FROM messages
-                           WHERE user_id = ?""",
-                        (start_utc, end_utc, user_id),
+                               COALESCE((SELECT total_count FROM user_message_stats WHERE user_id=?),0) AS total_count,
+                               COALESCE((SELECT message_count FROM daily_user_message_stats WHERE user_id=? AND activity_date=?),0) AS today_count""",
+                        (user_id, user_id, local_start.date().isoformat()),
                     )).fetchone()
+                raw_chat_id = field(source, "group_id", "groupId", "room_id", "roomId")
+                user_name = await display_name_for(
+                    source_type, raw_chat_id, user_id, api, force_refresh=True
+                )
                 reply_parts.append(
-                    f"👤 {sender_display_name}의 활동 기록\n"
+                    f"👤 {user_name or '알 수 없음'}의 활동 기록\n"
                     "━━━━━━━━━━\n"
                     f"💬 누적 채팅 수  {int(row['total_count'] or 0):,}개\n"
                     f"📅 오늘 채팅 수  {int(row['today_count'] or 0):,}개"
@@ -1271,5 +1286,3 @@ async def admin_cleanup(request: Request):
         raise HTTPException(status_code=403, detail="관리자 인증에 실패했습니다.")
     await cleanup_old_data()
     return {"status": "ok", "retention_days": RETENTION_DAYS}
-
-# 앙

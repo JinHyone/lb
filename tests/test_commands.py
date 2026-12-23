@@ -19,6 +19,12 @@ class CommandParsingTests(unittest.TestCase):
         self.assertEqual(parse_command("/통계 나").name, "stats me")
         self.assertEqual(parse_command("/통계 전체").name, "stats all")
 
+    def test_main_room_settings_command(self):
+        self.assertEqual(parse_command("/본방설정").name, "main_room_settings")
+        command = parse_command("/본방설정 해제")
+        self.assertEqual(command.name, "main_room_settings")
+        self.assertEqual(command.main_room_settings_argument, "해제")
+
     def test_membership_argument_is_still_recognized(self):
         self.assertEqual(parse_command("/입퇴장 전체").name, "membership")
 

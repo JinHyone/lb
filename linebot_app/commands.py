@@ -29,6 +29,7 @@ COMMAND_ALIASES = {
     "/키워드": "keyword_settings",
     "/입퇴장": "membership",
     "/환영설정": "welcome_settings",
+    "/본방설정": "main_room_settings",
 }
 
 
@@ -42,6 +43,7 @@ class ParsedCommand:
     role_settings_argument: str = ""
     permission_settings_argument: str = ""
     welcome_settings_argument: str = ""
+    main_room_settings_argument: str = ""
 
 
 def parse_command(text: str) -> ParsedCommand:
@@ -108,6 +110,11 @@ def parse_command(text: str) -> ParsedCommand:
     if welcome_settings_match:
         command = "welcome_settings"
 
+    main_room_match = re.fullmatch(r"/본방설정(?:[ \t]+(.+))?", text)
+    main_room_settings_argument = main_room_match.group(1).strip() if main_room_match and main_room_match.group(1) else ""
+    if main_room_match:
+        command = "main_room_settings"
+
     return ParsedCommand(
         name=command,
         stats_day_offset=stats_day_offset,
@@ -117,4 +124,5 @@ def parse_command(text: str) -> ParsedCommand:
         role_settings_argument=role_settings_argument,
         permission_settings_argument=permission_settings_argument,
         welcome_settings_argument=welcome_settings_argument,
+        main_room_settings_argument=main_room_settings_argument,
     )

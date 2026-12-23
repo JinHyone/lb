@@ -7,6 +7,30 @@ from zoneinfo import ZoneInfo
 from .config import settings
 from .database import db_connect
 from .line_utils import iso_now, utc_now
+from .stats_filter import is_countable_message
+
+
+async def _increment_message_stats(db, message_id: int, user_id: str, created_at: str):
+    local_date = datetime.fromisoformat(created_at.replace("Z", "+00:00")).astimezone(
+        ZoneInfo(settings.timezone)
+    ).date().isoformat()
+    inserted = await db.execute(
+        "INSERT INTO counted_messages(message_id,user_id,local_date) VALUES(?,?,?) ON CONFLICT(message_id) DO NOTHING RETURNING message_id",
+        (message_id, user_id, local_date),
+    )
+    if not await inserted.fetchone():
+        return
+    await db.execute(
+        """INSERT INTO user_message_stats(user_id,total_count) VALUES(?,1)
+           ON CONFLICT(user_id) DO UPDATE SET total_count=user_message_stats.total_count+1""",
+        (user_id,),
+    )
+    await db.execute(
+        """INSERT INTO daily_user_message_stats(user_id,activity_date,message_count) VALUES(?,?,1)
+           ON CONFLICT(user_id,activity_date) DO UPDATE
+           SET message_count=daily_user_message_stats.message_count+1""",
+        (user_id, local_date),
+    )
 
 
 async def record_event(
@@ -38,11 +62,17 @@ async def record_event(
                          message_count=users.message_count+1""",
                     (user_id, now, now),
                 )
-            await db.execute(
+            message_row = await (await db.execute(
                 """INSERT INTO messages(event_id,line_message_id,user_id,chat_id,message_type,message_text,created_at)
-                   VALUES(?,?,?,?,?,?,?)""",
+                   VALUES(?,?,?,?,?,?,?) RETURNING id""",
                 (event_id, line_message_id, user_id, chat_id, message_type, message_text, now),
-            )
+            )).fetchone()
+            if user_id and is_countable_message(message_type, message_text):
+                main_room = await (await db.execute(
+                    "SELECT value FROM bot_metadata WHERE key=?", ("main_stats_room",)
+                )).fetchone()
+                if main_room and main_room["value"] == chat_id:
+                    await _increment_message_stats(db, message_row["id"], user_id, now)
             if settings.mention_notifications_enabled and message_type == "text" and user_id and message_text:
                 # 개인 멘션
                 for target_id in targets:
@@ -204,29 +234,92 @@ async def finish_claim(mention_ids, token, delivered: bool):
 
 
 async def statistics(chat_id: str | None = None, day_offset: int = 0):
-    """Return cumulative totals plus the selected local day's activity and ranking."""
+    """본방에서 누적 집계한 통계 테이블만 조회한다."""
     local_today = datetime.now(ZoneInfo(settings.timezone)).date()
     selected_date = local_today - timedelta(days=day_offset)
-    local_start = datetime.combine(selected_date, datetime.min.time(), tzinfo=ZoneInfo(settings.timezone))
-    start_utc = local_start.astimezone(timezone.utc).isoformat()
-    end_utc = (local_start + timedelta(days=1)).astimezone(timezone.utc).isoformat()
-    where = " WHERE chat_id=?" if chat_id else ""
-    base_args = (chat_id,) if chat_id else ()
-    aggregate_sql = f"""SELECT COUNT(*) AS total,
-        COUNT(*) FILTER (WHERE created_at >= ? AND created_at < ?) AS day_count,
-        COUNT(DISTINCT user_id) FILTER (WHERE user_id IS NOT NULL AND created_at >= ? AND created_at < ?) AS users
-        FROM messages{where}"""
-    aggregate_args = (start_utc, end_utc, start_utc, end_utc, *base_args)
-    top_sql = f"""SELECT user_id, COUNT(*) AS count FROM messages{where}
-                  {'AND' if where else 'WHERE'} user_id IS NOT NULL AND created_at >= ? AND created_at < ?
-                  GROUP BY user_id ORDER BY count DESC, user_id"""
-    top_args = (*base_args, start_utc, end_utc)
     async with db_connect() as db:
-        aggregate = await (await db.execute(aggregate_sql, aggregate_args)).fetchone()
-        top = await (await db.execute(top_sql, top_args)).fetchall()
+        aggregate = await (await db.execute(
+            """SELECT
+                   COALESCE((SELECT SUM(total_count) FROM user_message_stats),0) AS total,
+                   COALESCE((SELECT SUM(message_count) FROM daily_user_message_stats WHERE activity_date=?),0) AS day_count,
+                   (SELECT COUNT(*) FROM daily_user_message_stats WHERE activity_date=? AND message_count>0) AS users""",
+            (selected_date.isoformat(), selected_date.isoformat()),
+        )).fetchone()
+        top = await (await db.execute(
+            """SELECT user_id, message_count AS count FROM daily_user_message_stats
+               WHERE activity_date=? ORDER BY message_count DESC, user_id""",
+            (selected_date.isoformat(),),
+        )).fetchall()
     return {"total": aggregate["total"], "day_count": aggregate["day_count"],
             "users": aggregate["users"], "top": top, "date": selected_date.isoformat(),
             "day_offset": day_offset}
+
+
+async def set_main_stats_room(chat_id: str | None):
+    """본방을 설정하고 해당 방의 기존 유효 메시지를 누적 통계에 한 번만 반영한다."""
+    async with db_connect() as db:
+        await db.execute("BEGIN")
+        try:
+            if not chat_id:
+                await db.execute("DELETE FROM bot_metadata WHERE key=?", ("main_stats_room",))
+                await db.commit()
+                return 0
+            initialized = await (await db.execute(
+                "SELECT value FROM bot_metadata WHERE key=?", ("main_stats_initialized",)
+            )).fetchone()
+            await db.execute(
+                """INSERT INTO bot_metadata(key,value) VALUES(?,?)
+                   ON CONFLICT(key) DO UPDATE SET value=excluded.value""",
+                ("main_stats_room", chat_id),
+            )
+            # 최초 설정 때만 선택한 방의 기존 기록을 가져온다.
+            # 이후 본방을 바꿀 때는 비활성 기간의 채팅을 소급 집계하지 않는다.
+            if not initialized:
+                await db.execute(
+                    """WITH inserted AS (
+                     INSERT INTO counted_messages(message_id,user_id,local_date)
+                     SELECT id,user_id,((created_at::timestamptz AT TIME ZONE ?)::date)
+                     FROM messages
+                     WHERE chat_id=? AND user_id IS NOT NULL AND message_type='text'
+                       AND message_text IS NOT NULL
+                       AND btrim(message_text)<>''
+                       AND left(btrim(message_text),1)<>'/'
+                       AND regexp_replace(btrim(message_text),'[[:space:][:punct:]]','','g')<>''
+                       AND regexp_replace(btrim(message_text),'[[:space:][:punct:]]','','g')
+                           !~ '^(ㅋ+|ㅎ+|ㅠ+|ㅜ+|ㅡ+|ㅇㅇ+|ㄴㄴ+|ㅇㅋ+|ㄱㄱ+|ㅊㅋ+|ㄴㅇㅅ+)$'
+                     ON CONFLICT(message_id) DO NOTHING
+                     RETURNING user_id,local_date
+                   ), totals AS (
+                     SELECT user_id,COUNT(*) AS n FROM inserted GROUP BY user_id
+                   ), total_upsert AS (
+                     INSERT INTO user_message_stats(user_id,total_count)
+                     SELECT user_id,n FROM totals
+                     ON CONFLICT(user_id) DO UPDATE
+                       SET total_count=user_message_stats.total_count+EXCLUDED.total_count
+                     RETURNING 1
+                   ), daily AS (
+                     SELECT user_id,local_date,COUNT(*) AS n FROM inserted GROUP BY user_id,local_date
+                   )
+                   INSERT INTO daily_user_message_stats(user_id,activity_date,message_count)
+                   SELECT user_id,local_date,n FROM daily
+                   ON CONFLICT(user_id,activity_date) DO UPDATE
+                     SET message_count=daily_user_message_stats.message_count+EXCLUDED.message_count
+                   RETURNING user_id""",
+                    (settings.timezone, chat_id),
+                )
+                await db.execute(
+                    "INSERT INTO bot_metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    ("main_stats_initialized", "true"),
+                )
+            row = await (await db.execute(
+                "SELECT COUNT(*) AS n FROM counted_messages cm JOIN messages m ON m.id=cm.message_id WHERE m.chat_id=?",
+                (chat_id,),
+            )).fetchone()
+            await db.commit()
+            return int(row["n"] or 0)
+        except Exception:
+            await db.rollback()
+            raise
 
 
 async def warning_count(chat_id: str, target_id: str) -> int:
