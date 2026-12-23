@@ -31,6 +31,7 @@ load_dotenv()
 
 from linebot_app import database
 from linebot_app.commands import parse_command
+from linebot_app.group_names import group_name_for
 from linebot_app.database import db_connect
 from linebot_app.line_utils import (
     event_occurred_at, field, iso_now, mention_targets, source_identity, utc_now,
@@ -403,15 +404,9 @@ async def callback(request: Request):
             membership_type = "joined" if event_type == "memberJoined" else "left"
             event_id = field(event, "webhook_event_id", "webhookEventId")
             occurred_at = event_occurred_at(event)
-            chat_name = None
-            if source_type == "group":
-                try:
-                    summary = await api.get_group_summary(str(raw_chat_id))
-                    chat_name = field(summary, "group_name", "groupName", "name")
-                except Exception:
-                    log.info("그룹 이름을 가져오지 못해 ID로 기록합니다.")
+            chat_name = await group_name_for(chat_id, api)
             if not chat_name:
-                chat_name = ("그룹" if source_type == "group" else "오픈채팅방") + f" ({str(raw_chat_id)[-6:]})"
+                chat_name = ("그룹" if source_type == "group" else "대화방") + f" ({str(raw_chat_id)[-6:]})"
             membership_payload = field(event, "joined" if membership_type == "joined" else "left")
             members = field(membership_payload, "members", default=[]) or []
             welcome_lines = []
@@ -464,6 +459,9 @@ async def callback(request: Request):
 
             continue
 
+        if event_type == "join":
+            _, joined_chat_id, _ = source_identity(field(event, "source"))
+            await group_name_for(joined_chat_id, api, force=True)
         if not isinstance(event, MessageEvent):
             continue
         source = event.source
@@ -472,6 +470,8 @@ async def callback(request: Request):
         if not chat_id:
             log.info("대화방 식별 정보가 없어 이벤트를 건너뜁니다.")
             continue
+        if source_type == "group":
+            await group_name_for(chat_id, api)
         message_type = field(message, "type", default="unknown")
         text = field(message, "text") if message_type == "text" else None
         event_id = field(event, "webhook_event_id", "webhookEventId")
@@ -658,10 +658,11 @@ async def callback(request: Request):
                 "━━━━━━━━━━━━━━\n"
                 "• /도움말 — 명령어 목록 보기\n\n"
                 "📊 통계\n"
-                "• /통계 — 본방 누적 통계\n"
-                "• /통계 나 — 내 활동 기록\n"
+                "• /통계 — 본방 누적 통계 (관리자 전용)\n"
+                "• /통계 나 — 내 활동 기록 (누구나 사용 가능)\n"
                 "• /통계 @사용자 — 특정 사용자 통계 (방장·관리자 전용)\n"
-                "• /통계 -1 — 어제 통계\n"
+                "• /통계 -1 — 어제 통계 (관리자 전용)\n"
+                "• /통계 전체 · /통계 대화방 — 관리자 전용\n"
                 "• /본방설정 — 현재 대화방을 통계 본방으로 지정 (관리자 전용)\n"
                 "• /본방설정 해제 — 본방 집계 중지 (관리자 전용)\n\n"
                 "⚖️ 경고 관리 (관리자 전용)\n"
@@ -675,14 +676,16 @@ async def callback(request: Request):
                 f"• 현재 기준 — {configured_group_emoji_label()} · 남성 {MALE_DAILY_MIN_MESSAGES}개 / 여성 {FEMALE_DAILY_MIN_MESSAGES}개\n\n"
                 "👥 입퇴장 기록 (관리자 전용)\n"
                 "• /입퇴장 — 본방의 최근 입퇴장 기록\n"
-                "• /입퇴장 전체 — 모든 대화방의 최근 기록 / /입퇴장 @사용자 — 사용자별 전체 기록\n"
-                "※ 모든 대화방의 입퇴장을 기록하며, 조회 결과에 방 이름과 경과 일수를 표시합니다.\n\n"
+                "• /입퇴장 전체 — 모든 방의 최근 기록 / /입퇴장 @사용자 — 사용자별 전체 기록\n"
+                "※ 모든 대화방의 입퇴장을 기록하며, 조회 결과를 실제 그룹 이름별로 구분하고 경과 일수를 표시합니다.\n\n"
                 "👋 입장 환영 메시지 (관리자 전용)\n"
                 "• /환영설정 — 환영 메시지 설정 및 상태 확인\n"
                 "• /환영설정 문구 (내용) — 환영 문구 설정 ( {이름} 사용 가능 )\n"
                 "• /환영설정 켜기 · /환영설정 끄기 — 환영 메시지 활성화 / 비활성화\n"
                 "• /환영설정 초기화 — 환영 메시지 설정 초기화"
             )
+        elif command in {"stats", "stats group", "stats day", "stats all", "stats user"} and not elevated_admin:
+            reply_parts.append("🔒 관리자 전용 명령어예요.\n이 기능은 방장과 관리자만 사용할 수 있어요.")
         elif command == "stats user":
             # 지정 사용자 통계는 역할별 일반 명령어 권한과 무관하게 방장/관리자만 허용한다.
             if not elevated_admin:
@@ -738,7 +741,7 @@ async def callback(request: Request):
                     label, await statistics(None, offset), source_type, raw_chat_id, api
                 ))
         elif command == "stats all":
-            if can_use_admin_command:
+            if elevated_admin:
                 reply_parts.append(await format_stats("전체 통계", await statistics(), "user", None, api))
             else:
                 reply_parts.append("🔒 관리자 전용 명령어예요.\n이 기능은 관리자만 사용할 수 있어요.")
@@ -906,7 +909,7 @@ async def callback(request: Request):
             if not elevated_admin:
                 reply_parts.append("🔒 권한 설정은 방장과 관리자만 변경할 수 있어요.")
             elif not permission_settings_argument:
-                lines = ["🔐 직급별 명령어 권한", "━━━━━━━━━━━━━━", "사용법: /권한설정 직급 명령어 허용|차단", "예: /권한설정 부방장 경고 허용", "예: /권한설정 남자미클 통계전체 허용", "", "설정 가능한 직급: 부방장, 여자, 남자미클, 남자노미클", "명령어: 통계전체, 경고, 경고주의, 소통미달, 소통설정, 키워드, 입퇴장, 데이터베이스"]
+                lines = ["🔐 직급별 명령어 권한", "━━━━━━━━━━━━━━", "사용법: /권한설정 직급 명령어 허용|차단", "예: /권한설정 부방장 경고 허용", "", "설정 가능한 직급: 부방장, 여자, 남자미클, 남자노미클", "명령어: 경고, 경고주의, 소통미달, 소통설정, 키워드, 입퇴장, 데이터베이스"]
                 for role_name in ("부방장", "여자", "남자미클", "남자노미클"):
                     granted = role_permissions.get(role_name, [])
                     lines.append(f"\n{role_name}: " + (", ".join(granted) if granted else "허용된 명령어 없음"))
@@ -914,7 +917,7 @@ async def callback(request: Request):
             else:
                 parts = permission_settings_argument.split()
                 role_aliases = {"부방장": "부방장", "여자": "여자", "남자미클": "남자미클", "남자노미클": "남자노미클"}
-                command_aliases = {"통계전체": "stats all", "경고": "warnings", "경고주의": "warning_alerts", "소통미달": "low_activity", "소통설정": "activity_settings", "키워드": "keyword_settings", "입퇴장": "membership", "데이터베이스": "db"}
+                command_aliases = {"경고": "warnings", "경고주의": "warning_alerts", "소통미달": "low_activity", "소통설정": "activity_settings", "키워드": "keyword_settings", "입퇴장": "membership", "데이터베이스": "db"}
                 if len(parts) != 3 or parts[0] not in role_aliases or parts[1] not in command_aliases or parts[2] not in {"허용", "차단"}:
                     reply_parts.append("❌ 사용법: /권한설정 직급 명령어 허용|차단\n예: /권한설정 부방장 경고 허용")
                 else:
@@ -1166,14 +1169,13 @@ async def callback(request: Request):
                             main_room = await (await db.execute(
                                 "SELECT value FROM bot_metadata WHERE key=?", ("main_stats_room",)
                             )).fetchone()
-                        if not main_room or not main_room["value"]:
-                            reply_parts.append("⚠️ 본방이 설정되지 않았어요. 본방에서 /본방설정을 실행해 주세요.\n모든 방 조회: /입퇴장 전체")
-                            await api.reply_message(ReplyMessageRequest(
-                                reply_token=event.reply_token, messages=[TextMessage(text=reply_parts[-1])]
-                            ))
-                            continue
-                        scope_chat_id = main_room["value"]
-                    rows, first_join, last_left = await membership_history(scope_chat_id, target_id, 30)
+                        scope_chat_id = main_room[0] if main_room else None
+                        if not scope_chat_id:
+                            reply_parts.append("ℹ️ 본방이 설정되지 않았어요. /본방설정으로 지정해 주세요.")
+                    if not argument and not scope_chat_id:
+                        rows, first_join, last_left = [], None, None
+                    else:
+                        rows, first_join, last_left = await membership_history(scope_chat_id, target_id, 30)
                     if target_id:
                         name = await display_name_for(source_type, raw_chat_id, target_id, api)
                         lines = [f"👤 {name or target_id}님의 입퇴장 기록", "━━━━━━━━━━━━━━",
@@ -1181,56 +1183,49 @@ async def callback(request: Request):
                                  f"👋 마지막 퇴장: {format_datetime(last_left)}", "",
                                  "📋 최근 기록 · 전체 대화방"]
                     else:
-                        lines = ["📋 본방 입퇴장 기록" if scope_chat_id else "📋 전체 대화방 입퇴장 기록",
-                                 "━━━━━━━━━━━━━━", f"최근 {len(rows)}건 · 최신순 (최대 30건)"]
+                        lines = ["📋 본방 입퇴장 기록" if not argument else "📋 전체 대화방 입퇴장 기록", "━━━━━━━━━━━━━━",
+                                 "최근 기록 30건 · 관리자 전용"]
                     if not rows:
                         lines.append("\n기록이 없어요. 봇이 입퇴장 이벤트를 받기 시작한 이후의 기록만 조회할 수 있어요.")
                     else:
                         now_local = datetime.now(ZoneInfo(TIMEZONE_NAME))
+                        rooms = {}
                         for row in rows:
-                            member_id = row["user_id"]
-                            row_chat_id = row["chat_id"] or ""
-                            row_source_type = "room" if row_chat_id.startswith("room:") else "group"
-                            row_raw_chat_id = row_chat_id.split(":", 1)[-1]
-                            member_name = await display_name_for(
-                                row_source_type, row_raw_chat_id, member_id, api
-                            )
-                            label = "🟢 입장" if row["event_type"] == "joined" else "🔴 퇴장"
-                            try:
-                                event_dt = datetime.fromisoformat(row["occurred_at"])
-                                if event_dt.tzinfo is None:
-                                    event_dt = event_dt.replace(tzinfo=timezone.utc)
-                                event_local = event_dt.astimezone(ZoneInfo(TIMEZONE_NAME))
-                                days_ago = max(0, (now_local.date() - event_local.date()).days)
-                                ago_label = "오늘" if days_ago == 0 else "어제" if days_ago == 1 else f"{days_ago}일 전"
-                                time_label = event_local.strftime("%Y.%m.%d %H:%M")
-                            except (ValueError, TypeError):
-                                ago_label, time_label = "날짜 확인 불가", format_datetime(row["occurred_at"])
-                            room_label = row["chat_name"] or f"대화방 ({row_raw_chat_id[-6:]})"
-                            lines.extend([
-                                "",
-                                f"{label} | {member_name or member_id}",
-                                f"📍 {room_label}",
-                                f"🕒 {ago_label} · {time_label}",
-                            ])
+                            rooms.setdefault(row["chat_id"], []).append(row)
+                        lines.append(f"조회된 방 {len(rooms)}개 · 기록 {len(rows)}건")
+                        for room_rows in rooms.values():
+                            room_id = room_rows[0]["chat_id"] or ""
+                            room_label = next((r["chat_name"] for r in room_rows if r["chat_name"]), None) or f"대화방 ({room_id[-6:]})"
+                            room_label = await group_name_for(room_id, api, force=True, fallback=room_label)
+                            lines.extend(["", "━━━━━━━━━━━━━━", f"🏠 {room_label} · {len(room_rows)}건", "━━━━━━━━━━━━━━"])
+                            for row in room_rows:
+                                member_id = row["user_id"]
+                                row_chat_id = row["chat_id"] or ""
+                                row_source_type = "room" if row_chat_id.startswith("room:") else "group"
+                                row_raw_chat_id = row_chat_id.split(":", 1)[-1]
+                                member_name = await display_name_for(
+                                    row_source_type, row_raw_chat_id, member_id, api
+                                )
+                                label = "🟢 입장" if row["event_type"] == "joined" else "🔴 퇴장"
+                                try:
+                                    event_dt = datetime.fromisoformat(row["occurred_at"])
+                                    if event_dt.tzinfo is None:
+                                        event_dt = event_dt.replace(tzinfo=timezone.utc)
+                                    event_local = event_dt.astimezone(ZoneInfo(TIMEZONE_NAME))
+                                    days_ago = max(0, (now_local.date() - event_local.date()).days)
+                                    ago_label = "오늘" if days_ago == 0 else "어제" if days_ago == 1 else f"{days_ago}일 전"
+                                    time_label = event_local.strftime("%Y.%m.%d %H:%M")
+                                except (ValueError, TypeError):
+                                    ago_label, time_label = "날짜 확인 불가", format_datetime(row["occurred_at"])
+                                lines.extend([
+                                    "",
+                                    f"{label} · {member_name or '알 수 없는 사용자'}",
+                                    f"🕒 {ago_label} · {time_label}",
+                                ])
                     if not target_id:
                         lines.append("\n특정 사용자 조회: /입퇴장 사용자ID 또는 /입퇴장 @사용자")
-                    # Split only between complete lines, preserving the existing LINE text limit.
-                    chunks = []
-                    current = ""
-                    limit = min(MAX_REPLY_CHARS, 4500)
-                    for line in lines:
-                        if current and len(current + "\n" + line) > limit:
-                            chunks.append(current.rstrip())
-                            current = ""
-                        current = (current + "\n" if current else "") + line[:limit]
-                    if current:
-                        chunks.append(current.rstrip())
-                    if len(chunks) > 5:
-                        chunks = chunks[:5]
-                        notice = "\n※ 메시지 길이 제한으로 일부 기록이 생략되었어요."
-                        chunks[-1] = chunks[-1][:limit-len(notice)] + notice
-                    reply_parts.extend(chunks)
+                    if argument or scope_chat_id:
+                        reply_parts.append("\n".join(lines)[:MAX_REPLY_CHARS])
         elif command == "db":
             if not can_use_admin_command:
                 reply_parts.append("🔒 관리자 전용 명령어예요.\n이 기능은 관리자만 사용할 수 있어요.")
@@ -1312,7 +1307,7 @@ async def callback(request: Request):
             outgoing_message = TextMessage(text=reply_text)
             await api.reply_message(ReplyMessageRequest(
                 reply_token=event.reply_token,
-                messages=[TextMessage(text=part) for part in reply_parts[:5]] if command == "membership" else [outgoing_message],
+                messages=[outgoing_message],
             ))
         except Exception:
             log.exception("대화방 %s의 이벤트 %s에 답장하지 못했습니다.", chat_id, event_id)
