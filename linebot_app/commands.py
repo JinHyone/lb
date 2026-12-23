@@ -47,9 +47,13 @@ def normalize_command(text: str) -> str:
         key, *arg = tail[0].split(maxsplit=1)
         if key in SETTINGS_ALIASES:
             head, tail = SETTINGS_ALIASES[key], arg
+            if arg == ["확인"] and key in {"소통", "환영", "역할", "권한"}: tail = []
+            if arg == ["확인"] and key in {"본방", "주간보고"}: return "/설정 " + key + " 확인"
     # Preserve free-form welcome text, nicknames and keyword arguments.
     if head in {"/분석", "/주간보고", "/관리자방설정", "/본방설정", "/도움말"}:
         tail = [" ".join(tail[0].split())] if tail else []
+    if head == "/분석" and tail:
+        tail[0] = {"이번 주":"이번주", "지난 주":"지난주", "한 달":"한달"}.get(tail[0],tail[0])
     return head + (" " + tail[0] if tail else "")
 
 
@@ -142,6 +146,7 @@ def parse_command(text: str) -> ParsedCommand:
     if main_room_match:
         command = "main_room_settings"
 
+    if re.fullmatch(r"/검색(?:\s+.+)?", text): command = "user_search"
     if re.fullmatch(r"/유저(?:\s+.+)?", text): command = "user_report"
     if re.fullmatch(r"/닉변(?:\s+.+)?", text): command = "nickname_report"
     if re.fullmatch(r"/분석\s+시간대(?:\s+.*)?", text): command = "activity_report"

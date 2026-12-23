@@ -47,9 +47,9 @@ def render(p):
         txt(615,695,'연한 색: 낮음 / 진한 색: 높음',20,GRAY)
     else:
         name,period,total,previous,users,days,top,joins,leaves,warnings=a; header(p.get('title','활동 분석'),f'{name} · {period}')
-        for i,(k,v) in enumerate([('전체 채팅',f'{total:,}개'),('이전 기간 대비',f'{(total-previous)/previous:+.1%}' if previous else '비교 없음'),('활동 인원',f'{users}명')]): metric(20+i*390,135,380,k,v)
+        for i,(k,v) in enumerate([('전체 채팅',f'{total:,}개'),('이전 기간 대비',f'{(total-previous)/previous:+.1%}' if previous else '비교 없음'),('활동 인원',f'{users}명 ({users-p.get("previous_users",users):+d})')]): metric(20+i*390,135,380,k,v)
         card(20,250,650,350); txt(40,270,'기간별 활동량',30); bars(40,320,610,250,days)
-        card(685,250,495,350); txt(705,270,'활동 TOP 3',30)
+        card(685,250,495,350); txt(705,270,'활동 TOP 3',30); txt(705,305,f'상위 10% 채팅 비중 {p.get("concentration",0):.0%}',19,GRAY)
         for i,(n,v) in enumerate(top): txt(705,340+i*75,f'{i+1}. {n}',26,limit=300); txt(1155,340+i*75,f'{v:,}',26,NAVY,'ra')
         for i,(k,v) in enumerate([('입장',joins),('퇴장',leaves),('경고',warnings)]): metric(20+i*390,620,380,k,f'{v}회')
     out=io.BytesIO(); im.save(out,format='PNG',optimize=True); return out.getvalue()

@@ -359,6 +359,26 @@ async def dashboard_summary(request: Request):
     }
 
 
+@app.get("/api/dashboard/activity")
+async def dashboard_activity(request: Request):
+    import hmac
+    expected = settings.admin_api_token
+    supplied = request.headers.get("X-Admin-Token", "")
+    if not expected or not supplied or not hmac.compare_digest(expected, supplied):
+        raise HTTPException(status_code=403, detail="관리자 인증에 실패했습니다.")
+    from collections import Counter, defaultdict
+    async with db_connect() as db:
+        room = await reports.meta(db, "main_stats_room")
+        if not room: return {"configured": False, "days": []}
+        end = reports.today()
+        start = end - timedelta(days=6)
+        data = await reports.messages(db, room, start, end+timedelta(days=1))
+    counts = Counter(t.date() for _,t in data)
+    active = defaultdict(set)
+    for r,t in data: active[t.date()].add(r['user_id'])
+    return {"configured": True, "days": [{"date": str(start+timedelta(days=i)), "messages": counts[start+timedelta(days=i)], "users": len(active[start+timedelta(days=i)])} for i in range(7)]}
+
+
 @app.get("/health/db")
 async def health_db():
     async with db_connect() as db:
@@ -636,7 +656,7 @@ async def callback(request: Request):
         if command == "settings_overview":
             if not elevated_admin:
                 reply_parts.append("사용 권한이 없어요.")
-            elif stripped != "/설정":
+            elif stripped not in {"/설정", "/설정 본방 확인", "/설정 주간보고 확인"}:
                 reply_parts.append("사용법: /도움말 설정")
             else:
                 async with db_connect() as db:
@@ -646,6 +666,13 @@ async def callback(request: Request):
                 main_name = (await group_name_for(main, api) or "이름 미확인") if main else "미설정"
                 admin_name = (await group_name_for(admin, api) or "이름 미확인") if admin else "미설정"
                 reply_parts.append(f"봇 설정\n본방: {main_name}\n관리자방: {admin_name}\n자동 주간 보고: {'켜짐' if enabled == 'true' else '꺼짐'}\n\n상세 사용법: /도움말 설정")
+        elif command == "user_search":
+            from linebot_app.user_search import search_users
+            if not elevated_admin: reply_parts.append("사용 권한이 없어요.")
+            elif not stripped.partition(" ")[2]: reply_parts.append("사용법: /검색 닉네임")
+            else:
+                found = await search_users(stripped.partition(" ")[2])
+                reply_parts.append("\n".join(["닉네임 검색", *[f"{i}. {r['display_name'] or '이름 미확인'}" for i,r in enumerate(found[:20],1)], *(["검색어를 더 구체적으로 입력해 주세요."] if len(found)>20 else [])]) if found else "검색 결과가 없어요.")
         elif command in {"user_report", "nickname_report", "activity_report", "weekly_report", "admin_report_room"}:
             payload = None
             if not elevated_admin:
@@ -664,7 +691,7 @@ async def callback(request: Request):
                     else: reply_parts.append("사용법: /설정 관리자방 [해제]")
             elif command in {"user_report", "nickname_report"}:
                 if len(targets) != 1:
-                    reply_parts.append("조회할 사용자를 정확히 한 명 멘션해 주세요.")
+                    reply_parts.append("사용법: /유저 @사용자 또는 /닉변 @사용자")
                 else:
                     target = targets[0]
                     name = await display_name_for(source_type, raw_chat_id, target, api, force_refresh=True) or "이름 미확인"

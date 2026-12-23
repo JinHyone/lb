@@ -56,11 +56,15 @@ async def weekly(chat,name,period="last"):
     elif period=="month": end=today()+timedelta(days=1); start=end-timedelta(days=30)
     span=(end-start).days
     async with db_connect() as db:
-        data=await messages(db,chat,start,end); previous=await messages(db,chat,start-timedelta(days=span),start)
+        data=await messages(db,chat,start,end)
+        if period=="current":
+            now=datetime.now(TZ); cutoff=now-timedelta(days=7)
+            previous=[(r,t) for r,t in await messages(db,chat,start-timedelta(days=7),end-timedelta(days=7)) if t<=cutoff]
+        else: previous=await messages(db,chat,start-timedelta(days=span),start)
         membership=await rows(db,'SELECT event_type,COUNT(*) AS n FROM membership_events WHERE chat_id=? AND occurred_at>=? AND occurred_at<? GROUP BY event_type',chat,stamp(start),stamp(end))
         warnings=await rows(db,'SELECT COUNT(*) AS n FROM moderation_warnings WHERE chat_id=? AND created_at>=? AND created_at<?',chat,stamp(start),stamp(end))
     counts=Counter(r['user_id'] for r,_ in data); names={r['user_id']:r['display_name'] or '이름 미확인' for r,_ in data}; events={r['event_type']:r['n'] for r in membership}
-    return images.payload("weekly",name,f'{start} ~ {end-timedelta(days=1)}',len(data),len(previous),len(counts),[((start+timedelta(days=i)).strftime('%m/%d'),sum(start+timedelta(days=i)<=t.date()<start+timedelta(days=min(i+step,span)) for _,t in data)) for step in [5 if span>7 else 1] for i in range(0,span,step)],[(names[u],n) for u,n in counts.most_common(3)],events.get('joined',0),events.get('left',0),warnings[0]['n'],title={'last':'주간 활동 분석','current':'이번 주 활동 분석','month':'최근 30일 활동 분석'}[period])
+    return images.payload("weekly",name,f'{start} ~ {end-timedelta(days=1)}',len(data),len(previous),len(counts),[((start+timedelta(days=i)).strftime('%m/%d'),sum(start+timedelta(days=i)<=t.date()<start+timedelta(days=min(i+step,span)) for _,t in data)) for step in [5 if span>7 else 1] for i in range(0,span,step)],[(names[u],n) for u,n in counts.most_common(3)],events.get('joined',0),events.get('left',0),warnings[0]['n'],previous_users=len({r['user_id'] for r,_ in previous}), concentration=sum(n for _,n in counts.most_common(max(1,(len(counts)+9)//10)))/max(1,len(data)), title={'last':'주간 활동 분석','current':'이번 주 활동 분석','month':'최근 30일 활동 분석'}[period])
 async def message(payload):
     return await images.message(payload)
 async def weekly_loop(api):

@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS messages (
   message_text TEXT,
   created_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_messages_chat_user_time ON messages(chat_id,user_id,created_at);
 CREATE INDEX IF NOT EXISTS idx_messages_chat_time ON messages(chat_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_messages_user_time ON messages(user_id, created_at);
 CREATE TABLE IF NOT EXISTS counted_messages (
