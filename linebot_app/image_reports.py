@@ -6,7 +6,7 @@ from .config import settings
 NAVY='#172B40'; GRAY='#64748B'; GREEN='#15803D'; BG='#F1F5F9'
 from .report_text import draw_text
 def render(p):
-    kind=p['kind']; a=p['args']; h=760 if kind!='history' else max(300,160+len(a[1])*76)
+    kind=p['kind']; a=p['args']; h=1040 if kind=='weekly' else 950 if kind=='activity' else 760 if kind!='history' else max(300,160+len(a[1])*76)
     im=Image.new('RGB',(1200,h),BG); d=ImageDraw.Draw(im)
     def txt(x,y,s,size=25,color=NAVY,anchor='la',limit=None):
         draw_text(im,x,y,s,size,color,anchor,limit)
@@ -35,27 +35,46 @@ def render(p):
     elif kind=='activity':
         name,days,counts,heat=a; header('시간대별 활동 분석',f'{name} · 최근 {days}일'); total=sum(counts); mx=max(counts)
         metric(20,135,570,'최다 활동 시간대',f'{counts.index(mx)*3:02d}~{counts.index(mx)*3+3:02d}시' if total else '기록 없음'); metric(610,135,570,'전체 채팅',f'{total:,}개')
-        card(20,250,560,480); txt(40,270,'시간대별 채팅량',30)
-        for i,v in enumerate(counts):
-            y=330+i*45; txt(40,y,f'{i*3:02d}~{i*3+3:02d}',22,GRAY); card(130,y+3,300,22,'#E2E8F0');
-            if v: card(130,y+3,max(2,300*v/max(1,mx)),22,GREEN if v==mx else '#91ADC4')
-            txt(555,y,f'{v:,}',22,NAVY,'ra')
-        card(595,250,585,480); txt(615,270,'요일별 활동 히트맵',30); colors=['#EDF5F0','#CDE7D6','#9ACFAE','#55AA78','#16834A']; peak=max(max(r) for r in heat)
-        for i,r in enumerate(heat):
-            txt(615,335+i*45,'월화수목금토일'[i],23,GRAY)
-            for j,v in enumerate(r): card(655+j*63,330+i*45,56,38,colors[0 if not v else min(4,1+int(3*v/max(1,peak)))])
-        for j in range(8): txt(683+j*63,655,f'{j*3:02d}',20,GRAY,'ma')
-        txt(615,695,'연한 색: 낮음 / 진한 색: 높음',20,GRAY)
+        card(20,250,1160,330); txt(44,270,'시간대별 채팅량',30)
+        bars(50,320,1100,235,[(f'{i*3:02d}~{i*3+3:02d}시',v) for i,v in enumerate(counts)])
+        card(20,595,1160,335); txt(44,615,'요일별 활동 분포',30)
+        hourly=p.get('hourly',heat); cols=len(hourly[0]); peak=max(max(r) for r in hourly); colors=['#EDF2F7','#D5E5F5','#A5C9EB','#639DDB','#2563A9']; cell=1060/cols
+        for i,r in enumerate(hourly):
+            txt(48,675+i*27,'월화수목금토일'[i],21,GRAY)
+            for j,v in enumerate(r):
+                d.rounded_rectangle((95+j*cell,675+i*27,95+(j+1)*cell-4,697+i*27),radius=4,fill=colors[0 if not v else min(4,1+int(3*v/max(1,peak)))])
+        for j in range(cols):
+            if cols==8 or j%3==0: txt(95+(j+.5)*cell,870,f'{j*(24//cols):02d}시',18,GRAY,'ma')
+        txt(870,900,'적음',18,GRAY)
+        for i,c in enumerate(colors): card(930+i*27,901,23,17,c)
+        txt(1075,900,'많음',18,GRAY)
     else:
         name,period,total,previous,users,days,top,joins,leaves,warnings=a; header(p.get('title','활동 분석'),f'{name} · {period}')
-        for i,(k,v) in enumerate([('전체 채팅',f'{total:,}개'),('이전 기간 대비',f'{(total-previous)/previous:+.1%}' if previous else '비교 없음'),('활동 인원',f'{users}명 ({users-p.get("previous_users",users):+d})')]): metric(20+i*390,135,380,k,v)
-        card(20,250,650,350); txt(40,270,'기간별 활동량',30); bars(40,320,610,250,days)
-        card(685,250,495,350); txt(705,270,'활동 TOP 3',30); txt(705,305,f'상위 10% 채팅 비중 {p.get("concentration",0):.0%}',19,GRAY)
+        pu=p.get('previous_users',users); span=p.get('span',len(days)) or 1
+        def delta(v,old): return f'{(v-old)/old:+.1%}' if old else ('변화 없음' if not v else '이전 기록 없음')
+        def kpi(x,y,label,value,change):
+            card(x,y,570,125); txt(x+22,y+12,label,23,GRAY); txt(x+22,y+43,value,38,NAVY); txt(x+545,y+83,change,22,GREEN if change.startswith('+') else '#B45309' if change.startswith('-') else GRAY,'ra')
+        kpi(20,135,'채팅 수',f'{total:,}개',delta(total,previous)); kpi(610,135,'활동 인원',f'{users:,}명',f'{users-pu:+d}명 · '+delta(users,pu))
+        kpi(20,272,'하루 평균',f'{total/span:,.1f}개',delta(total,previous)); kpi(610,272,'상위 10% 채팅 비중',f'{p.get("concentration",0):.1%}','활동 집중도')
+        card(20,412,1160,325); txt(44,430,'기간별 활동 변화',30)
+        prev=p.get('previous_days',[]); vals=[v for _,v in days]; peak=max(vals+prev+[1]); x0=130; x1=1140; y0=675; y1=490
+        for i in range(5):
+            y=y0-(y0-y1)*i/4; d.line((x0,y,x1,y),fill='#E2E8F0',width=2); txt(x0-12,y-12,f'{peak*i/4:,.0f}',18,GRAY,'ra')
+        step=(x1-x0)/max(1,len(vals)); xs=[x0+step*(i+.5) for i in range(len(vals))]
+        for series,color in [(prev,'#94A3B8'),(vals,'#2563A9')]:
+            points=[(x,y0-(y0-y1)*v/peak) for x,v in zip(xs,series)]
+            if len(points)>1: d.line(points,fill=color,width=5,joint='curve')
+            for x,y in points: d.ellipse((x-5,y-5,x+5,y+5),fill=color)
+        for x,(label,_) in zip(xs,days): txt(x,690,label,20,GRAY,'ma')
+        for x,c,label in [(760,'#94A3B8','이전 기간'),(960,'#2563A9','현재 기간')]:
+            d.line((x,452,x+30,452),fill=c,width=5); txt(x+40,440,label,20,GRAY)
+        card(20,752,680,268); txt(44,770,'활동 TOP 3',30)
         for i,(n,v) in enumerate(top):
-            txt(705,340+i*75,f'{i+1}. {n}',26,limit=300); txt(1155,340+i*75,f'{v:,}',26,NAVY,'ra')
-            change=p.get('rank_changes',[None]*len(top))[i]; txt(705,372+i*75,'이전 기록 없음' if change is None else f'순위 변화 {change:+d}',19,GRAY)
-        retained,eligible=p.get('retention',(0,0)); txt(705,570,f'첫 기록 입장 후 7일 활동: {retained}/{eligible}명' if eligible else '7일 관찰 완료 가입자 없음',19,GRAY)
-        for i,(k,v) in enumerate([('입장',joins),('퇴장',leaves),('경고',warnings)]): metric(20+i*390,620,380,k,f'{v}회')
+            y=820+i*57; txt(44,y,f'{i+1}. {n}',25,limit=390); txt(675,y,f'{v:,}개',25,NAVY,'ra'); change=p.get('rank_changes',[None]*len(top))[i]; txt(675,y+28,'이전 기록 없음' if change is None else f'순위 변화 {change:+d}',18,GRAY,'ra')
+        card(715,752,465,268); txt(739,770,'대화방 관리',30)
+        for i,(k,v) in enumerate([('입장',joins),('퇴장',leaves),('경고',warnings)]):
+            txt(739,820+i*39,k,23,GRAY); txt(1155,820+i*39,f'{v}회',24,NAVY,'ra')
+        retained,eligible=p.get('retention',(0,0)); txt(739,955,'7일 이내 신규 활동',20,GRAY); txt(1155,955,f'{retained}/{eligible}명' if eligible else '대상 없음',22,NAVY,'ra')
     out=io.BytesIO(); im.save(out,format='PNG',optimize=True); return out.getvalue()
 @lru_cache(maxsize=16)
 def cached_render(serialized):

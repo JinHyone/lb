@@ -48,8 +48,11 @@ async def history(user,name):
 async def activity(chat,name,days):
     async with db_connect() as db: data=await messages(db,chat,today()-timedelta(days=days-1),today()+timedelta(days=1))
     heat=[[0]*8 for _ in range(7)]
-    for _,t in data: heat[t.weekday()][t.hour//3]+=1
-    return images.payload("activity",name,days,[sum(r[i] for r in heat) for i in range(8)],heat)
+    hourly=[[0]*24 for _ in range(7)]
+    for _,t in data:
+        heat[t.weekday()][t.hour//3]+=1
+        hourly[t.weekday()][t.hour]+=1
+    return images.payload("activity",name,days,[sum(r[i] for r in heat) for i in range(8)],heat,hourly=hourly)
 async def weekly(chat,name,period="last"):
     from collections import Counter
     end=today()-timedelta(days=today().weekday()); start=end-timedelta(days=7)
@@ -69,8 +72,11 @@ async def weekly(chat,name,period="last"):
         cohort_data=await messages(db,chat,start,end+timedelta(days=7))
     retained,eligible=retention([(r['user_id'],datetime.fromisoformat(r['joined']).astimezone(TZ)) for r in cohort],[(r['user_id'],t) for r,t in cohort_data],datetime.now(TZ))
     changes=ranking_changes(data,previous)
+    step=5 if span>7 else 1
+    previous_start=start-timedelta(days=span if period!="current" else 7)
+    previous_days=[sum(previous_start+timedelta(days=i)<=t.date()<previous_start+timedelta(days=min(i+step,span)) for _,t in previous) for i in range(0,span,step)]
     counts=Counter(r['user_id'] for r,_ in data); names={r['user_id']:r['display_name'] or '이름 미확인' for r,_ in data}; events={r['event_type']:r['n'] for r in membership}
-    return images.payload("weekly",name,f'{start} ~ {end-timedelta(days=1)}',len(data),len(previous),len(counts),[((start+timedelta(days=i)).strftime('%m/%d'),sum(start+timedelta(days=i)<=t.date()<start+timedelta(days=min(i+step,span)) for _,t in data)) for step in [5 if span>7 else 1] for i in range(0,span,step)],[(names[u],n) for u,n in counts.most_common(3)],events.get('joined',0),events.get('left',0),warnings[0]['n'],rank_changes=[changes[u] for u,_ in counts.most_common(3)], retention=(retained,eligible), previous_users=len({r['user_id'] for r,_ in previous}), concentration=sum(n for _,n in counts.most_common(max(1,(len(counts)+9)//10)))/max(1,len(data)), title={'last':'주간 활동 분석','current':'이번 주 활동 분석','month':'최근 30일 활동 분석'}[period])
+    return images.payload("weekly",name,f'{start} ~ {end-timedelta(days=1)}',len(data),len(previous),len(counts),[((start+timedelta(days=i)).strftime('%m/%d'),sum(start+timedelta(days=i)<=t.date()<start+timedelta(days=min(i+step,span)) for _,t in data)) for step in [5 if span>7 else 1] for i in range(0,span,step)],[(names[u],n) for u,n in counts.most_common(3)],events.get('joined',0),events.get('left',0),warnings[0]['n'],previous_days=previous_days, span=span, rank_changes=[changes[u] for u,_ in counts.most_common(3)], retention=(retained,eligible), previous_users=len({r['user_id'] for r,_ in previous}), concentration=sum(n for _,n in counts.most_common(max(1,(len(counts)+9)//10)))/max(1,len(data)), title={'last':'주간 활동 분석','current':'이번 주 활동 분석','month':'최근 30일 활동 분석'}[period])
 async def message(payload):
     return await images.message(payload)
 async def weekly_loop(api):
