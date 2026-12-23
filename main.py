@@ -30,7 +30,7 @@ from linebot.v3.webhooks import MessageEvent
 load_dotenv()
 
 from linebot_app import database, reports
-from linebot_app.commands import parse_command
+from linebot_app.commands import parse_command, normalize_command, analysis_period
 from linebot_app.group_names import group_name_for
 from linebot_app.database import db_connect
 from linebot_app.line_utils import (
@@ -488,7 +488,7 @@ async def callback(request: Request):
             raise HTTPException(status_code=500, detail="이벤트 저장 중 오류가 발생했습니다.")
         if result is None:
             continue
-        stripped = text.strip() if text else ""
+        stripped = normalize_command(text) if text else ""
         reply_parts: list[str] = []
         claim = None
         raw_chat_id = field(source, "group_id", "groupId", "room_id", "roomId")
@@ -530,7 +530,7 @@ async def callback(request: Request):
             except (TypeError, ValueError):
                 role_permissions = {}
         caller_role = next((r for r in ("방장", "관리자", "부방장", "여자", "남자미클", "남자노미클") if r in matched_roles), None)
-        command_permissions = role_permissions.get(caller_role, []) if caller_role else []
+        command_permissions = (role_permissions.get(caller_role, []) or []) if caller_role else []
         can_use_admin_command = elevated_admin or command in command_permissions
 
         # 키워드 반응 설정의 대기 세션은 관리자/대화방 단위로 저장되어 재시작 후에도 이어진다.
@@ -633,22 +633,35 @@ async def callback(request: Request):
             continue
 
         # 명령어 처리: 답장은 아래 공통 처리 구간에서 한 번에 전송한다.
-        if command in {"user_report", "nickname_report", "activity_report", "weekly_report", "admin_report_room"}:
+        if command == "settings_overview":
+            if not elevated_admin:
+                reply_parts.append("사용 권한이 없어요.")
+            elif stripped != "/설정":
+                reply_parts.append("사용법: /도움말 설정")
+            else:
+                async with db_connect() as db:
+                    main = await reports.meta(db, "main_stats_room")
+                    admin = await reports.meta(db, "admin_report_room")
+                    enabled = await reports.meta(db, "weekly_enabled")
+                main_name = (await group_name_for(main, api) or "이름 미확인") if main else "미설정"
+                admin_name = (await group_name_for(admin, api) or "이름 미확인") if admin else "미설정"
+                reply_parts.append(f"봇 설정\n본방: {main_name}\n관리자방: {admin_name}\n자동 주간 보고: {'켜짐' if enabled == 'true' else '꺼짐'}\n\n상세 사용법: /도움말 설정")
+        elif command in {"user_report", "nickname_report", "activity_report", "weekly_report", "admin_report_room"}:
             payload = None
             if not elevated_admin:
-                reply_parts.append("🔒 관리자 전용 명령어입니다.")
+                reply_parts.append("사용 권한이 없어요.")
             elif command == "admin_report_room":
                 async with db_connect() as db:
                     if stripped == "/관리자방설정 해제":
                         await db.execute("DELETE FROM bot_metadata WHERE key=?",("admin_report_room",))
-                        reply_parts.append("관리자방 설정을 해제했습니다. 자동 분석 발송이 중단됩니다.")
+                        reply_parts.append("관리자방 설정을 해제했어요.")
                     elif stripped == "/관리자방설정 확인":
                         room = await reports.meta(db,"admin_report_room")
                         reply_parts.append((await group_name_for(room,api) or room) if room else "관리자방 미설정")
                     elif stripped == "/관리자방설정" and source_type in {"group","room"}:
                         await reports.put(db,"admin_report_room",chat_id)
-                        reply_parts.append("현재 방을 주간 분석 수신 관리자방으로 지정했습니다.")
-                    else: reply_parts.append("사용법: 그룹에서 /관리자방설정 또는 확인/해제")
+                        reply_parts.append("관리자방으로 설정했어요.")
+                    else: reply_parts.append("사용법: /설정 관리자방 [해제]")
             elif command in {"user_report", "nickname_report"}:
                 if len(targets) != 1:
                     reply_parts.append("조회할 사용자를 정확히 한 명 멘션해 주세요.")
@@ -661,7 +674,7 @@ async def callback(request: Request):
                         async with db_connect() as db:
                             main = await reports.meta(db,"main_stats_room")
                         if not main:
-                            reply_parts.append("/본방설정으로 본방을 먼저 지정해 주세요.")
+                            reply_parts.append("본방을 먼저 설정해 주세요. (/설정 본방)")
                         else:
                             payload = await reports.profile(main,target,name,await group_name_for(main,api) or "본방")
             elif command == "activity_report":
@@ -672,20 +685,20 @@ async def callback(request: Request):
                     async with db_connect() as db:
                         main = await reports.meta(db,"main_stats_room")
                     if not main:
-                        reply_parts.append("/본방설정으로 본방을 먼저 지정해 주세요.")
+                        reply_parts.append("본방을 먼저 설정해 주세요. (/설정 본방)")
                     else:
                         payload = await reports.activity(main,await group_name_for(main,api) or "본방",int(parts[2]) if len(parts)==3 else 7)
             elif stripped in {"/분석 설정 켜기", "/분석 설정 끄기", "/주간보고 설정 켜기", "/주간보고 설정 끄기"}:
                 async with db_connect() as db:
                     await reports.put(db,"weekly_enabled","true" if stripped.endswith("켜기") else "false")
-                reply_parts.append("주간 자동 분석 설정을 변경했습니다. 관리자방이 지정되어 있으면 월요일에 발송됩니다.")
-            elif stripped in {"/분석", "/분석 지난주", "/분석 이번주", "/분석 이번 주", "/분석 한달", "/분석 한 달", "/주간보고"}:
+                reply_parts.append("자동 주간 보고: " + ("켜짐" if stripped.endswith("켜기") else "꺼짐"))
+            elif analysis_period(stripped) is not None:
                 async with db_connect() as db:
                     main = await reports.meta(db,"main_stats_room")
-                if not main: reply_parts.append("/본방설정으로 본방을 먼저 지정해 주세요.")
-                else: payload = await reports.weekly(main,await group_name_for(main,api) or "본방", "last" if stripped in {"/분석", "/분석 지난주", "/주간보고"} else "current" if stripped in {"/분석 이번주", "/분석 이번 주"} else "month")
+                if not main: reply_parts.append("본방을 먼저 설정해 주세요. (/설정 본방)")
+                else: payload = await reports.weekly(main,await group_name_for(main,api) or "본방", analysis_period(stripped))
             else:
-                reply_parts.append("사용법: /분석 [지난주/이번주/한달] 또는 /분석 시간대 [일수], /분석 설정 켜기/끄기")
+                reply_parts.append("사용법: /분석 [지난주/이번주/한달] 또는 /분석 시간대 [일수]")
             if payload:
                 try:
                     await api.reply_message(ReplyMessageRequest(reply_token=event.reply_token,messages=[await reports.message(payload)]))
@@ -699,23 +712,20 @@ async def callback(request: Request):
                 reply_parts.append("❌ 그룹 또는 오픈채팅방에서만 본방을 설정할 수 있어요.")
             elif main_room_settings_argument == "해제":
                 await set_main_stats_room(None)
-                reply_parts.append("✅ 본방 설정을 해제했어요. 다시 설정할 때까지 통계 채팅은 집계되지 않아요.")
+                reply_parts.append("본방 설정을 해제했어요.")
             elif main_room_settings_argument:
-                reply_parts.append("사용법: /본방설정 또는 /본방설정 해제")
+                reply_parts.append("사용법: /설정 본방 [해제]")
             else:
-                counted = await set_main_stats_room(chat_id)
-                reply_parts.append(
-                    "✅ 현재 대화방을 통계 본방으로 설정했어요.\n"
-                    "이 방의 기존 채팅 기록을 통계에 반영했으며, 앞으로도 본방 채팅을 집계해요.\n"
-                    f"현재까지 이 방에서 반영된 메시지: {counted:,}개"
-                )
+                await set_main_stats_room(chat_id)
+                reply_parts.append("본방으로 설정했어요.")
         elif command == "help":
             from linebot_app.help_text import build_help
             reply_parts.append(build_help(
-                f"{configured_group_emoji_label()} · 남성 {MALE_DAILY_MIN_MESSAGES}개 / 여성 {FEMALE_DAILY_MIN_MESSAGES}개"
+                f"{configured_group_emoji_label()} · 남성 {MALE_DAILY_MIN_MESSAGES}개 / 여성 {FEMALE_DAILY_MIN_MESSAGES}개",
+                admin=elevated_admin, granted=command_permissions, section=stripped.partition(" ")[2]
             ))
         elif command in {"stats", "stats group", "stats day", "stats all", "stats user"} and not elevated_admin:
-            reply_parts.append("🔒 관리자 전용 명령어예요.\n이 기능은 방장과 관리자만 사용할 수 있어요.")
+            reply_parts.append("사용 권한이 없어요.")
         elif command == "stats user":
             # 지정 사용자 통계는 역할별 일반 명령어 권한과 무관하게 방장/관리자만 허용한다.
             if not elevated_admin:
@@ -774,7 +784,7 @@ async def callback(request: Request):
             if elevated_admin:
                 reply_parts.append(await format_stats("전체 통계", await statistics(), "user", None, api))
             else:
-                reply_parts.append("🔒 관리자 전용 명령어예요.\n이 기능은 관리자만 사용할 수 있어요.")
+                reply_parts.append("사용 권한이 없어요.")
         elif command == "stats me":
             if not user_id:
                 reply_parts.append("사용자 정보를 확인할 수 없어 통계를 표시할 수 없어요.")
@@ -864,7 +874,7 @@ async def callback(request: Request):
                                 (f"welcome:{chat_id}", json.dumps(welcome_config, ensure_ascii=False)),
                             )
                             await db.commit()
-                        reply_parts.append("✅ 이 대화방의 입장 환영 메시지를 켰어요.")
+                        reply_parts.append("환영 메시지: 켜짐")
                 elif argument == "끄기":
                     welcome_config["enabled"] = False
                     async with db_connect() as db:
@@ -873,7 +883,7 @@ async def callback(request: Request):
                             (f"welcome:{chat_id}", json.dumps(welcome_config, ensure_ascii=False)),
                         )
                         await db.commit()
-                    reply_parts.append("✅ 이 대화방의 입장 환영 메시지를 껐어요.")
+                    reply_parts.append("환영 메시지: 꺼짐")
                 elif argument == "초기화":
                     async with db_connect() as db:
                         await db.execute("DELETE FROM bot_metadata WHERE key=?", (f"welcome:{chat_id}",))
@@ -891,7 +901,7 @@ async def callback(request: Request):
                                 (f"welcome:{chat_id}", json.dumps(welcome_config, ensure_ascii=False)),
                             )
                             await db.commit()
-                        reply_parts.append("✅ 환영 문구를 저장했어요.\n\n활성화하려면 /환영설정 켜기를 입력해 주세요.")
+                        reply_parts.append("환영 문구를 저장했어요.")
                 else:
                     reply_parts.append("❌ 사용법: /환영설정 켜기|끄기|문구 (내용)|초기화")
 
@@ -1025,10 +1035,10 @@ async def callback(request: Request):
                             globals()["FEMALE_GROUP_EMOJIS"] = new_value
                         reply_parts.append(f"✅ 소통 설정을 저장했어요.\n{setting_key}: {stored_value if kind.endswith('_emojis') else new_value}")
                     except ValueError as exc:
-                        reply_parts.append(f"❌ 설정을 변경하지 못했어요. {exc}")
+                        reply_parts.append("설정값을 확인해 주세요. 예: /설정 소통 남성기준 90")
                     except Exception:
                         log.exception("소통 설정 저장 실패")
-                        reply_parts.append("❌ 설정 저장에 실패했어요. 데이터베이스 연결을 확인해 주세요.")
+                        reply_parts.append("설정을 저장하지 못했어요. 다시 시도해 주세요.")
         elif command == "keyword_settings":
             if not can_use_admin_command:
                 reply_parts.append("🔒 키워드 설정은 관리자만 사용할 수 있어요.")
@@ -1165,7 +1175,7 @@ async def callback(request: Request):
                                 await db.commit()
                         name = await display_name_for(source_type, field(source, "group_id", "groupId", "room_id", "roomId"), target_id, api)
                         remaining = await warning_count(chat_id, target_id)
-                        reply_parts.append((f"✅ {name or target_id}님의 경고 1회를 취소했어요." if row else f"ℹ️ {name or target_id}님에게 취소할 활성 경고가 없어요.") + f"\n현재 경고: {remaining}회")
+                        reply_parts.append(f"{name or target_id} · 경고 {remaining}회 (1회 취소)" if row else f"{name or target_id} · 취소할 경고가 없어요.")
                     else:
                         async with db_connect() as db:
                             await db.execute(
@@ -1176,7 +1186,7 @@ async def callback(request: Request):
                         name = await display_name_for(source_type, field(source, "group_id", "groupId", "room_id", "roomId"), target_id, api)
                         count = await warning_count(chat_id, target_id)
                         alert = f"\n🚨 경고 {WARNING_ALERT_THRESHOLD}회 이상: 관리자 확인이 필요해요." if count >= WARNING_ALERT_THRESHOLD else ""
-                        reply_parts.append(f"⚠️ {name or target_id}님에게 경고를 부여했어요.\n현재 경고: {count}회{alert}")
+                        reply_parts.append(f"{name or target_id} · 경고 {count}회{alert}")
         elif command == "membership":
             if not can_use_admin_command:
                 reply_parts.append("🔒 입퇴장 기록은 관리자만 조회할 수 있어요.")
@@ -1258,7 +1268,7 @@ async def callback(request: Request):
                         reply_parts.append("\n".join(lines)[:MAX_REPLY_CHARS])
         elif command == "db":
             if not can_use_admin_command:
-                reply_parts.append("🔒 관리자 전용 명령어예요.\n이 기능은 관리자만 사용할 수 있어요.")
+                reply_parts.append("사용 권한이 없어요.")
             else:
                 try:
                     download_url = await create_database_export()

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 COMMAND_ALIASES = {
     "/도움말": "help",
-    "/도움말": "help",
+    "/도움": "help",
     "/help": "help",
     "/통계": "stats",
     "/stats": "stats",
@@ -33,6 +33,30 @@ COMMAND_ALIASES = {
 }
 
 
+SETTINGS_ALIASES = {"본방": "/본방설정", "관리자방": "/관리자방설정", "주간보고": "/분석 설정", "환영": "/환영설정", "역할": "/역할설정", "권한": "/권한설정", "소통": "/소통설정"}
+
+
+def normalize_command(text: str) -> str:
+    text = text.strip()
+    if not text.startswith("/"):
+        return text
+    head, *tail = text.split(maxsplit=1)
+    if head.casefold() in {"/help", "/도움"}:
+        head = "/도움말"
+    if head == "/설정" and tail:
+        key, *arg = tail[0].split(maxsplit=1)
+        if key in SETTINGS_ALIASES:
+            head, tail = SETTINGS_ALIASES[key], arg
+    # Preserve free-form welcome text, nicknames and keyword arguments.
+    if head in {"/분석", "/주간보고", "/관리자방설정", "/본방설정", "/도움말"}:
+        tail = [" ".join(tail[0].split())] if tail else []
+    return head + (" " + tail[0] if tail else "")
+
+
+def analysis_period(text: str) -> str | None:
+    return {"/분석": "current", "/분석 이번주": "current", "/분석 이번 주": "current", "/분석 지난주": "last", "/주간보고": "last", "/분석 한달": "month", "/분석 한 달": "month"}.get(normalize_command(text))
+
+
 @dataclass(frozen=True, slots=True)
 class ParsedCommand:
     name: str | None
@@ -48,7 +72,10 @@ class ParsedCommand:
 
 def parse_command(text: str) -> ParsedCommand:
     """Normalize a message into a command using the slash command prefix."""
+    text = normalize_command(text)
     command = COMMAND_ALIASES.get(text.casefold())
+    if re.fullmatch(r"/도움말(?:\s+.+)?", text): command = "help"
+    if re.fullmatch(r"/설정(?:\s+.+)?", text): command = "settings_overview"
 
     stats_match = re.fullmatch(r"/통계\s+-(\d+)", text)
     stats_day_offset = int(stats_match.group(1)) if stats_match else 0
