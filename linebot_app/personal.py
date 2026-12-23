@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, time
 from zoneinfo import ZoneInfo
 from .config import settings
 
-COMMANDS = {'/내정보':'개인 프로필 및 활동 캘린더','/내순위':'내 채팅 및 레벨 순위','/내소통':'일일 전체 메시지 소통량과 마감 시간','/내기록':'개인 활동 최고 기록','/레벨':'레벨과 경험치','/레벨순위':'누적 경험치 순위'}
+from .command_registry import COMMANDS
 
 def required(level):
     if level < 1: raise ValueError('level must be positive')

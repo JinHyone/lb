@@ -165,3 +165,15 @@ REPORT_FONT_BOLD_PATH는 선택적 굵은 글꼴 경로입니다. 시스템 Noto
 - 메시지 ID 선점과 기존 이벤트 선점, 통계 갱신은 같은 트랜잭션에서 처리합니다. 명령 실행 및 외부 LINE 응답까지 원자적으로 보장하는 것은 아닙니다.
 - 관리자 토큰 비교를 공통화하고 비 ASCII 입력으로 인한 비교 오류를 방지합니다.
 - 배포 전 DB 백업 권장. 실제 PostgreSQL에서 마이그레이션 및 동시성 검증 필요. 기존 환경변수 및 명령어 변경 없음.
+
+### Phase 7A — command metadata and permission consistency
+- Shared registry owns exact aliases, settings aliases, help entries, public/delegated/admin classification and hidden commands. Argument regex parsing and handler dispatch remain in their existing modules.
+- Command execution checks and help use the same permission predicate. Existing nickname role identification and keyword setup session gate are deliberately unchanged.
+- Role permission updates lock the metadata row inside a transaction to avoid lost updates. No schema or environment changes.
+- Unit tests and compilation passed; real PostgreSQL concurrency and LINE integration not verified. Webhook and image engine refactoring remain pending.
+
+### Phase 7B — argument registry
+Ordered compiled argument rules, head aliases, whitespace normalization and analysis periods are centralized in command_registry.py. ParsedCommand retains its existing interface. Handler dispatch in main.py remains unchanged; this is not full handler integration. Nickname authentication and keyword setup session behavior are unchanged. No schema or environment changes. Unit tests only; live LINE/PostgreSQL not verified.
+
+### Phase 7C — central execution gate
+All registered command keys map to execution routes. The callback checks the shared permission policy once before entering a route, preserving existing denial messages. Keyword setup session checks and nickname-based role identification remain unchanged by request. Actual command bodies remain in main.py; function extraction is a subsequent refactor. No schema or deployment changes. Tests cover route completeness and the permission matrix, not live LINE/PostgreSQL behavior.

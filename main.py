@@ -31,6 +31,7 @@ load_dotenv()
 
 from linebot_app import database, reports
 from linebot_app.retry import retry_read
+from linebot_app.command_registry import DELEGATION_NAMES, resolve_execution
 from linebot_app.commands import parse_command, normalize_command, analysis_period
 from linebot_app.group_names import group_name_for
 from linebot_app.database import db_connect
@@ -671,17 +672,18 @@ async def callback(request: Request):
             continue
 
         # 명령어 처리: 답장은 아래 공통 처리 구간에서 한 번에 전송한다.
-        if command == "personal":
+        route, denial = resolve_execution(command, admin=elevated_admin, granted=command_permissions)
+        if denial:
+            reply_parts.append(denial)
+        elif route == 'personal':
             from linebot_app.personal_handler import personal_response
             response_text, outgoing = await personal_response(stripped, user_id, minimum_messages_for_name(sender_display_name), sender_display_name)
             if outgoing is not None:
                 await api.reply_message(ReplyMessageRequest(reply_token=event.reply_token, messages=[outgoing]))
                 continue
             reply_parts.append(response_text)
-        elif command == "settings_overview":
-            if not elevated_admin:
-                reply_parts.append("사용 권한이 없어요.")
-            elif stripped not in {"/설정", "/설정 본방 확인", "/설정 주간보고 확인"}:
+        elif route == 'settings_overview':
+            if stripped not in {"/설정", "/설정 본방 확인", "/설정 주간보고 확인"}:
                 reply_parts.append("사용법: /도움말 설정")
             else:
                 async with db_connect() as db:
@@ -693,19 +695,16 @@ async def callback(request: Request):
                 if stripped == "/설정 본방 확인": reply_parts.append(f"본방: {main_name}")
                 elif stripped == "/설정 주간보고 확인": reply_parts.append(f"자동 주간 보고: {'켜짐' if enabled == 'true' else '꺼짐'}")
                 else: reply_parts.append(f"봇 설정\n본방: {main_name}\n관리자방: {admin_name}\n자동 주간 보고: {'켜짐' if enabled == 'true' else '꺼짐'}\n\n상세 사용법: /도움말 설정")
-        elif command == "user_search":
+        elif route == 'user_search':
             from linebot_app.user_search import search_users, remember_results
-            if not elevated_admin: reply_parts.append("사용 권한이 없어요.")
-            elif not stripped.partition(" ")[2]: reply_parts.append("사용법: /검색 닉네임")
+            if not stripped.partition(" ")[2]: reply_parts.append("사용법: /검색 닉네임")
             else:
                 found = await search_users(stripped.partition(" ")[2])
                 await remember_results(chat_id,user_id,found)
                 reply_parts.append("\n".join(["닉네임 검색 · 5분간 /유저 번호 또는 /닉변 번호", *[f"{i}. {r['display_name'] or '이름 미확인'} · {r['last_seen'][:10]}" for i,r in enumerate(found[:20],1)], *(["검색어를 더 구체적으로 입력해 주세요."] if len(found)>20 else [])]) if found else "검색 결과가 없어요.")
-        elif command in {"user_report", "nickname_report", "activity_report", "weekly_report", "admin_report_room"}:
+        elif route == 'reports':
             payload = None
-            if not elevated_admin:
-                reply_parts.append("사용 권한이 없어요.")
-            elif command == "admin_report_room":
+            if command == "admin_report_room":
                 async with db_connect() as db:
                     if stripped == "/관리자방설정 해제":
                         await db.execute("DELETE FROM bot_metadata WHERE key=?",("admin_report_room",))
@@ -763,10 +762,8 @@ async def callback(request: Request):
                 except Exception:
                     log.exception("이미지 보고서 전송 실패")
                 continue
-        elif command == "main_room_settings":
-            if not elevated_admin:
-                reply_parts.append("🔒 본방 설정은 방장과 관리자만 사용할 수 있어요.")
-            elif source_type not in {"group", "room"}:
+        elif route == 'main_room_settings':
+            if source_type not in {"group", "room"}:
                 reply_parts.append("❌ 그룹 또는 오픈채팅방에서만 본방을 설정할 수 있어요.")
             elif main_room_settings_argument == "해제":
                 await set_main_stats_room(None)
@@ -780,22 +777,15 @@ async def callback(request: Request):
             from linebot_app.help_text import usage_for
             usage = usage_for(stripped,admin=elevated_admin,granted=command_permissions)
             if usage: reply_parts.append(usage)
-        elif command == "help":
+        elif route == 'help':
             from linebot_app.help_text import build_help
             reply_parts.append(build_help(
                 f"{configured_group_emoji_label()} · 남성 {MALE_DAILY_MIN_MESSAGES}개 / 여성 {FEMALE_DAILY_MIN_MESSAGES}개",
                 admin=elevated_admin, granted=command_permissions, section=stripped.partition(" ")[2]
             ))
-        elif command in {"stats", "stats group", "stats day", "stats all", "stats user"} and not elevated_admin:
-            reply_parts.append("사용 권한이 없어요.")
-        elif command == "stats user":
+        elif route == 'stats user':
             # 지정 사용자 통계는 역할별 일반 명령어 권한과 무관하게 방장/관리자만 허용한다.
-            if not elevated_admin:
-                reply_parts.append(
-                    "🔒 관리자 전용 명령어예요.\n"
-                    "이 기능은 방장과 관리자만 사용할 수 있어요."
-                )
-            elif len(targets) != 1:
+            if len(targets) != 1:
                 reply_parts.append(
                     "❌ 조회할 사용자를 정확히 한 명 멘션해 주세요.\n"
                     "사용법: /통계 @사용자"
@@ -832,7 +822,7 @@ async def callback(request: Request):
                     f"💬 누적 채팅 수  {total_count:,}개\n"
                     f"📅 오늘 채팅 수  {today_count:,}개"
                 )
-        elif command in {"stats", "stats group", "stats day"}:
+        elif route == 'stats_summary':
             raw_chat_id = field(source, "group_id", "groupId", "room_id", "roomId")
             offset = stats_day_offset if command == "stats day" else 0
             if offset > 365:
@@ -842,12 +832,9 @@ async def callback(request: Request):
                 reply_parts.append(await format_stats(
                     label, await statistics(None, offset), source_type, raw_chat_id, api
                 ))
-        elif command == "stats all":
-            if elevated_admin:
-                reply_parts.append(await format_stats("전체 통계", await statistics(), "user", None, api))
-            else:
-                reply_parts.append("사용 권한이 없어요.")
-        elif command == "stats me":
+        elif route == 'stats all':
+            reply_parts.append(await format_stats("전체 통계", await statistics(), "user", None, api))
+        elif route == 'stats me':
             if not user_id:
                 reply_parts.append("사용자 정보를 확인할 수 없어 통계를 표시할 수 없어요.")
             else:
@@ -878,7 +865,7 @@ async def callback(request: Request):
                     f"💬 누적 채팅 수  {int(row['total_count'] or 0):,}개\n"
                     f"📅 오늘 채팅 수  {int(row['today_count'] or 0):,}개"
                 )
-        elif command == "mentions":
+        elif route == 'mentions':
             if not user_id:
                 reply_parts.append("사용자 정보를 확인할 수 없어 멘션 기록을 표시할 수 없어요.")
             else:
@@ -899,78 +886,73 @@ async def callback(request: Request):
                     claim = (token, [r["id"] for r in rows])
                 else:
                     reply_parts.append("📭 현재 대화방에서 새로 확인할 멘션이나 답장이 없어요.")
-        elif command == "welcome_settings":
-            if not elevated_admin:
-                reply_parts.append("🔒 환영 메시지 설정은 방장과 관리자만 사용할 수 있어요.")
-            else:
-                async with db_connect() as db:
-                    welcome_row = await (await db.execute(
-                        "SELECT value FROM bot_metadata WHERE key=?",
-                        (f"welcome:{chat_id}",),
-                    )).fetchone()
-                try:
-                    welcome_config = json.loads(welcome_row["value"]) if welcome_row and welcome_row["value"] else {}
-                except (TypeError, ValueError):
-                    welcome_config = {}
-                argument = welcome_settings_argument
-                if not argument:
-                    state = "켜짐" if welcome_config.get("enabled") else "꺼짐"
-                    message = welcome_config.get("message") or "미설정"
-                    reply_parts.append(
-                        "👋 입장 환영 메시지 설정\n━━━━━━━━━━━━━━\n"
-                        f"상태: {state}\n문구: {message}\n\n"
-                        "사용법:\n"
-                        "/환영설정 켜기\n/환영설정 끄기\n"
-                        "/환영설정 문구 {이름}님, 환영합니다!\n"
-                        "/환영설정 초기화\n"
-                        "※ 문구에 {이름}을 넣으면 입장한 사람의 닉네임으로 바뀝니다."
-                    )
-                elif argument == "켜기":
-                    if not welcome_config.get("message"):
-                        reply_parts.append("❌ 먼저 환영 문구를 설정해 주세요. 예: /환영설정 문구 {이름}님, 환영합니다!")
-                    else:
-                        welcome_config["enabled"] = True
-                        async with db_connect() as db:
-                            await db.execute(
-                                "INSERT INTO bot_metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                                (f"welcome:{chat_id}", json.dumps(welcome_config, ensure_ascii=False)),
-                            )
-                            await db.commit()
-                        reply_parts.append("환영 메시지: 켜짐")
-                elif argument == "끄기":
-                    welcome_config["enabled"] = False
+        elif route == 'welcome_settings':
+            async with db_connect() as db:
+                welcome_row = await (await db.execute(
+                    "SELECT value FROM bot_metadata WHERE key=?",
+                    (f"welcome:{chat_id}",),
+                )).fetchone()
+            try:
+                welcome_config = json.loads(welcome_row["value"]) if welcome_row and welcome_row["value"] else {}
+            except (TypeError, ValueError):
+                welcome_config = {}
+            argument = welcome_settings_argument
+            if not argument:
+                state = "켜짐" if welcome_config.get("enabled") else "꺼짐"
+                message = welcome_config.get("message") or "미설정"
+                reply_parts.append(
+                    "👋 입장 환영 메시지 설정\n━━━━━━━━━━━━━━\n"
+                    f"상태: {state}\n문구: {message}\n\n"
+                    "사용법:\n"
+                    "/환영설정 켜기\n/환영설정 끄기\n"
+                    "/환영설정 문구 {이름}님, 환영합니다!\n"
+                    "/환영설정 초기화\n"
+                    "※ 문구에 {이름}을 넣으면 입장한 사람의 닉네임으로 바뀝니다."
+                )
+            elif argument == "켜기":
+                if not welcome_config.get("message"):
+                    reply_parts.append("❌ 먼저 환영 문구를 설정해 주세요. 예: /환영설정 문구 {이름}님, 환영합니다!")
+                else:
+                    welcome_config["enabled"] = True
                     async with db_connect() as db:
                         await db.execute(
                             "INSERT INTO bot_metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                             (f"welcome:{chat_id}", json.dumps(welcome_config, ensure_ascii=False)),
                         )
                         await db.commit()
-                    reply_parts.append("환영 메시지: 꺼짐")
-                elif argument == "초기화":
-                    async with db_connect() as db:
-                        await db.execute("DELETE FROM bot_metadata WHERE key=?", (f"welcome:{chat_id}",))
-                        await db.commit()
-                    reply_parts.append("✅ 이 대화방의 환영 메시지 설정을 초기화했어요.")
-                elif argument.startswith("문구 "):
-                    message = argument[len("문구 "):].strip()
-                    if not message or len(message) > 4500:
-                        reply_parts.append("❌ 환영 문구는 1~4500자 사이로 입력해 주세요.")
-                    else:
-                        welcome_config["message"] = message
-                        async with db_connect() as db:
-                            await db.execute(
-                                "INSERT INTO bot_metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                                (f"welcome:{chat_id}", json.dumps(welcome_config, ensure_ascii=False)),
-                            )
-                            await db.commit()
-                        reply_parts.append("환영 문구를 저장했어요.")
+                    reply_parts.append("환영 메시지: 켜짐")
+            elif argument == "끄기":
+                welcome_config["enabled"] = False
+                async with db_connect() as db:
+                    await db.execute(
+                        "INSERT INTO bot_metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        (f"welcome:{chat_id}", json.dumps(welcome_config, ensure_ascii=False)),
+                    )
+                    await db.commit()
+                reply_parts.append("환영 메시지: 꺼짐")
+            elif argument == "초기화":
+                async with db_connect() as db:
+                    await db.execute("DELETE FROM bot_metadata WHERE key=?", (f"welcome:{chat_id}",))
+                    await db.commit()
+                reply_parts.append("✅ 이 대화방의 환영 메시지 설정을 초기화했어요.")
+            elif argument.startswith("문구 "):
+                message = argument[len("문구 "):].strip()
+                if not message or len(message) > 4500:
+                    reply_parts.append("❌ 환영 문구는 1~4500자 사이로 입력해 주세요.")
                 else:
-                    reply_parts.append("❌ 사용법: /환영설정 켜기|끄기|문구 (내용)|초기화")
+                    welcome_config["message"] = message
+                    async with db_connect() as db:
+                        await db.execute(
+                            "INSERT INTO bot_metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                            (f"welcome:{chat_id}", json.dumps(welcome_config, ensure_ascii=False)),
+                        )
+                        await db.commit()
+                    reply_parts.append("환영 문구를 저장했어요.")
+            else:
+                reply_parts.append("❌ 사용법: /환영설정 켜기|끄기|문구 (내용)|초기화")
 
-        elif command == "role_settings":
-            if not elevated_admin:
-                reply_parts.append("🔒 역할 이모티콘 설정은 관리자 전용이에요.")
-            elif not parsed.role_settings_argument:
+        elif route == 'role_settings':
+            if not parsed.role_settings_argument:
                 lines = ["역할별 이름 이모티콘 설정", "━━━━━━━━━━━━━━"]
                 lines.extend(f"• {role}: {emoji or '미설정'}" for role, emoji in ROLE_EMOJIS.items())
                 lines.append("\n설정 방법: /역할설정 직급 이모티콘")
@@ -1007,10 +989,8 @@ async def callback(request: Request):
                             f"✅ {role} 역할 이모티콘을 {emoji or '미설정'}(으)로 저장했어요."
                             + ("\n이 변경은 저장된 프로필 이름이 갱신된 뒤 권한 판정에 반영돼요." if role in {"방장", "관리자"} else "")
                         )
-        elif command == "permission_settings":
-            if not elevated_admin:
-                reply_parts.append("🔒 권한 설정은 방장과 관리자만 변경할 수 있어요.")
-            elif not permission_settings_argument:
+        elif route == 'permission_settings':
+            if not permission_settings_argument:
                 lines = ["🔐 직급별 명령어 권한", "━━━━━━━━━━━━━━", "사용법: /권한설정 직급 명령어 허용|차단", "예: /권한설정 부방장 경고 허용", "", "설정 가능한 직급: 부방장, 여자, 남자미클, 남자노미클", "명령어: 경고, 경고주의, 소통미달, 소통설정, 키워드, 입퇴장, 데이터베이스"]
                 for role_name in ("부방장", "여자", "남자미클", "남자노미클"):
                     granted = role_permissions.get(role_name, [])
@@ -1019,7 +999,7 @@ async def callback(request: Request):
             else:
                 parts = permission_settings_argument.split()
                 role_aliases = {"부방장": "부방장", "여자": "여자", "남자미클": "남자미클", "남자노미클": "남자노미클"}
-                command_aliases = {"경고": "warnings", "경고주의": "warning_alerts", "소통미달": "low_activity", "소통설정": "activity_settings", "키워드": "keyword_settings", "입퇴장": "membership", "데이터베이스": "db"}
+                command_aliases = DELEGATION_NAMES
                 if len(parts) != 3 or parts[0] not in role_aliases or parts[1] not in command_aliases or parts[2] not in {"허용", "차단"}:
                     reply_parts.append("❌ 사용법: /권한설정 직급 명령어 허용|차단\n예: /권한설정 부방장 경고 허용")
                 else:
@@ -1027,21 +1007,11 @@ async def callback(request: Request):
                     if role_name == "부방장" and owner_role is False and manager_role is False and user_id not in ADMIN_USER_IDS:
                         reply_parts.append("🔒 권한이 없어요.")
                     else:
-                        granted = set(role_permissions.get(role_name, []))
-                        if action == "허용": granted.add(command_name)
-                        else: granted.discard(command_name)
-                        role_permissions[role_name] = sorted(granted)
-                        async with db_connect() as db:
-                            await db.execute(
-                                "INSERT INTO bot_metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                                ("role_permissions", json.dumps(role_permissions, ensure_ascii=False)),
-                            )
-                            await db.commit()
+                        from linebot_app.permissions import update_role_permission
+                        await update_role_permission(role_name, command_name, action == "허용")
                         reply_parts.append(f"✅ {role_name} 직급의 '{parts[1]}' 명령어를 {action}했어요.")
-        elif command == "activity_settings":
-            if not can_use_admin_command:
-                reply_parts.append("🔒 소통 기준 설정은 관리자만 사용할 수 있어요.")
-            elif not activity_settings_argument:
+        elif route == 'activity_settings':
+            if not activity_settings_argument:
                 reply_parts.append(
                     "⚙️ 현재 소통 기준 설정\n━━━━━━━━━━━━━━\n"
                     f"남성 이모티콘: {', '.join(MALE_GROUP_EMOJIS)}\n"
@@ -1101,47 +1071,42 @@ async def callback(request: Request):
                     except Exception:
                         log.exception("소통 설정 저장 실패")
                         reply_parts.append("설정을 저장하지 못했어요. 다시 시도해 주세요.")
-        elif command == "keyword_settings":
-            if not can_use_admin_command:
-                reply_parts.append("🔒 키워드 설정은 관리자만 사용할 수 있어요.")
-            else:
-                parts = keyword_settings_argument.split(maxsplit=1)
-                if not parts:
-                    reply_parts.append("사용법:\n/키워드 설정 안녕 3\n/키워드 목록\n/키워드 삭제 안녕\n/키워드 취소")
-                elif parts[0] == "설정" and len(parts) == 2 and len(parts[1].rsplit(maxsplit=1)) == 2:
-                    keyword, count_text = parts[1].rsplit(maxsplit=1)
-                    keyword = keyword.strip()
-                    try:
-                        expected = int(count_text)
-                        if not keyword or keyword.startswith("/") or len(keyword) > 100:
-                            raise ValueError("키워드는 1~100자이며 /로 시작할 수 없어요.")
-                        if not 1 <= expected <= 5:
-                            raise ValueError("반응 개수는 1~5 사이여야 해요.")
-                        async with db_connect() as db:
-                            await db.execute("DELETE FROM keyword_setup_sessions WHERE chat_id=? AND admin_user_id=?", (chat_id, user_id))
-                            await db.execute("DELETE FROM keyword_setup_items WHERE chat_id=? AND admin_user_id=?", (chat_id, user_id))
-                            await db.execute("INSERT INTO keyword_setup_sessions(chat_id,admin_user_id,keyword,expected_count,created_at) VALUES(?,?,?,?,?) ON CONFLICT(chat_id,admin_user_id) DO UPDATE SET keyword=excluded.keyword, expected_count=excluded.expected_count, created_at=excluded.created_at", (chat_id, user_id, keyword, expected, iso_now()))
-                            await db.commit()
-                        reply_parts.append(f"🛠️ 키워드 '{keyword}' 설정을 시작해요.\n반응 메시지 {expected}개를 차례대로 보내 주세요. 텍스트·사진·LINE 스티커를 지원해요.\n설정 취소: /키워드 취소")
-                    except ValueError as exc:
-                        reply_parts.append(f"❌ {exc}")
-                elif parts[0] == "삭제" and len(parts) == 2:
-                    keyword = parts[1].strip()
+        elif route == 'keyword_settings':
+            parts = keyword_settings_argument.split(maxsplit=1)
+            if not parts:
+                reply_parts.append("사용법:\n/키워드 설정 안녕 3\n/키워드 목록\n/키워드 삭제 안녕\n/키워드 취소")
+            elif parts[0] == "설정" and len(parts) == 2 and len(parts[1].rsplit(maxsplit=1)) == 2:
+                keyword, count_text = parts[1].rsplit(maxsplit=1)
+                keyword = keyword.strip()
+                try:
+                    expected = int(count_text)
+                    if not keyword or keyword.startswith("/") or len(keyword) > 100:
+                        raise ValueError("키워드는 1~100자이며 /로 시작할 수 없어요.")
+                    if not 1 <= expected <= 5:
+                        raise ValueError("반응 개수는 1~5 사이여야 해요.")
                     async with db_connect() as db:
-                        await db.execute("DELETE FROM keyword_reaction_items WHERE chat_id=? AND keyword=?", (chat_id, keyword))
-                        deleted = await db.execute("DELETE FROM keyword_reactions WHERE chat_id=? AND keyword=?", (chat_id, keyword))
+                        await db.execute("DELETE FROM keyword_setup_sessions WHERE chat_id=? AND admin_user_id=?", (chat_id, user_id))
+                        await db.execute("DELETE FROM keyword_setup_items WHERE chat_id=? AND admin_user_id=?", (chat_id, user_id))
+                        await db.execute("INSERT INTO keyword_setup_sessions(chat_id,admin_user_id,keyword,expected_count,created_at) VALUES(?,?,?,?,?) ON CONFLICT(chat_id,admin_user_id) DO UPDATE SET keyword=excluded.keyword, expected_count=excluded.expected_count, created_at=excluded.created_at", (chat_id, user_id, keyword, expected, iso_now()))
                         await db.commit()
-                    reply_parts.append(f"🗑️ 키워드 '{keyword}' 설정을 삭제했어요." if deleted.rowcount else f"키워드 '{keyword}' 설정을 찾지 못했어요.")
-                elif parts[0] == "목록" and len(parts) == 1:
-                    async with db_connect() as db:
-                        rows = await (await db.execute("SELECT r.keyword, COUNT(i.id) AS item_count FROM keyword_reactions r LEFT JOIN keyword_reaction_items i ON i.chat_id=r.chat_id AND i.keyword=r.keyword WHERE r.chat_id=? GROUP BY r.keyword ORDER BY r.keyword", (chat_id,))).fetchall()
-                    reply_parts.append("📚 등록된 키워드\n" + ("\n".join(f"• {row['keyword']} ({row['item_count']}개)" for row in rows) if rows else "등록된 키워드가 없어요."))
-                else:
-                    reply_parts.append("❌ 사용법: /키워드 설정 (키워드) (1~5) / /키워드 목록 / /키워드 삭제 (키워드) / /키워드 취소")
-        elif command == "low_activity":
-            if not can_use_admin_command:
-                reply_parts.append("🔒 소통량 관리 명령어는 관리자만 사용할 수 있어요.")
-            elif low_activity_offset > 365:
+                    reply_parts.append(f"🛠️ 키워드 '{keyword}' 설정을 시작해요.\n반응 메시지 {expected}개를 차례대로 보내 주세요. 텍스트·사진·LINE 스티커를 지원해요.\n설정 취소: /키워드 취소")
+                except ValueError as exc:
+                    reply_parts.append(f"❌ {exc}")
+            elif parts[0] == "삭제" and len(parts) == 2:
+                keyword = parts[1].strip()
+                async with db_connect() as db:
+                    await db.execute("DELETE FROM keyword_reaction_items WHERE chat_id=? AND keyword=?", (chat_id, keyword))
+                    deleted = await db.execute("DELETE FROM keyword_reactions WHERE chat_id=? AND keyword=?", (chat_id, keyword))
+                    await db.commit()
+                reply_parts.append(f"🗑️ 키워드 '{keyword}' 설정을 삭제했어요." if deleted.rowcount else f"키워드 '{keyword}' 설정을 찾지 못했어요.")
+            elif parts[0] == "목록" and len(parts) == 1:
+                async with db_connect() as db:
+                    rows = await (await db.execute("SELECT r.keyword, COUNT(i.id) AS item_count FROM keyword_reactions r LEFT JOIN keyword_reaction_items i ON i.chat_id=r.chat_id AND i.keyword=r.keyword WHERE r.chat_id=? GROUP BY r.keyword ORDER BY r.keyword", (chat_id,))).fetchall()
+                reply_parts.append("📚 등록된 키워드\n" + ("\n".join(f"• {row['keyword']} ({row['item_count']}개)" for row in rows) if rows else "등록된 키워드가 없어요."))
+            else:
+                reply_parts.append("❌ 사용법: /키워드 설정 (키워드) (1~5) / /키워드 목록 / /키워드 삭제 (키워드) / /키워드 취소")
+        elif route == 'low_activity':
+            if low_activity_offset > 365:
                 reply_parts.append("❌ 최대 365일 전까지 조회할 수 있어요.\n예: /소통미달 -7")
             else:
                 selected_date, rows = await low_activity_users(chat_id, low_activity_offset)
@@ -1174,30 +1139,25 @@ async def callback(request: Request):
                     if len(below_threshold) >= 50:
                         lines.append("\n※ 표시 가능한 최대 50명까지만 보여 줬어요.")
                 reply_parts.append("\n".join(lines))
-        elif command == "warning_alerts":
-            if not can_use_admin_command:
-                reply_parts.append("🔒 경고 관리 명령어는 관리자만 사용할 수 있어요.")
+        elif route == 'warning_alerts':
+            async with db_connect() as db:
+                rows = await (await db.execute(
+                    """SELECT target_id, COUNT(*) AS n FROM moderation_warnings
+                       WHERE chat_id=? AND active=TRUE GROUP BY target_id
+                       HAVING COUNT(*) >= ? ORDER BY n DESC, target_id LIMIT 50""",
+                    (chat_id, WARNING_ALERT_THRESHOLD),
+                )).fetchall()
+            raw_chat_id = field(source, "group_id", "groupId", "room_id", "roomId")
+            lines = ["🚨 경고 기준 도달 사용자", "━━━━━━━━━━━━━━", f"주의 기준: 경고 {WARNING_ALERT_THRESHOLD}회 이상", ""]
+            if not rows:
+                lines.append("현재 기준에 도달한 사용자가 없어요.")
             else:
-                async with db_connect() as db:
-                    rows = await (await db.execute(
-                        """SELECT target_id, COUNT(*) AS n FROM moderation_warnings
-                           WHERE chat_id=? AND active=TRUE GROUP BY target_id
-                           HAVING COUNT(*) >= ? ORDER BY n DESC, target_id LIMIT 50""",
-                        (chat_id, WARNING_ALERT_THRESHOLD),
-                    )).fetchall()
-                raw_chat_id = field(source, "group_id", "groupId", "room_id", "roomId")
-                lines = ["🚨 경고 기준 도달 사용자", "━━━━━━━━━━━━━━", f"주의 기준: 경고 {WARNING_ALERT_THRESHOLD}회 이상", ""]
-                if not rows:
-                    lines.append("현재 기준에 도달한 사용자가 없어요.")
-                else:
-                    for row in rows:
-                        name = await display_name_for(source_type, raw_chat_id, row["target_id"], api)
-                        lines.append(f"🚨 {name or row['target_id']} — 경고 {int(row['n'])}회 · 관리자 확인 필요")
-                reply_parts.append("\n".join(lines))
-        elif command == "warnings":
-            if not can_use_admin_command:
-                reply_parts.append("🔒 경고 관리 명령어는 관리자만 사용할 수 있어요.")
-            elif stripped == "/경고":
+                for row in rows:
+                    name = await display_name_for(source_type, raw_chat_id, row["target_id"], api)
+                    lines.append(f"🚨 {name or row['target_id']} — 경고 {int(row['n'])}회 · 관리자 확인 필요")
+            reply_parts.append("\n".join(lines))
+        elif route == 'warnings':
+            if stripped == "/경고":
                 async with db_connect() as db:
                     rows = await (await db.execute(
                         """SELECT target_id, COUNT(*) AS n FROM moderation_warnings
@@ -1249,105 +1209,99 @@ async def callback(request: Request):
                         count = await warning_count(chat_id, target_id)
                         alert = f"\n🚨 경고 {WARNING_ALERT_THRESHOLD}회 이상: 관리자 확인이 필요해요." if count >= WARNING_ALERT_THRESHOLD else ""
                         reply_parts.append(f"{name or target_id} · 경고 {count}회{alert}")
-        elif command == "membership":
-            if not can_use_admin_command:
-                reply_parts.append("🔒 입퇴장 기록은 관리자만 조회할 수 있어요.")
+        elif route == 'membership':
+            match = re.fullmatch(r"/입퇴장(?:\s+(.+))?", stripped)
+            argument = (match.group(1).strip() if match and match.group(1) else "")
+            raw_chat_id = field(source, "group_id", "groupId", "room_id", "roomId")
+            # /입퇴장 @사용자 형태를 지원한다. LINE의 mention 메타데이터에서
+            # 실제 user_id를 가져오므로 표시 이름이나 텍스트의 @문자에 의존하지 않는다.
+            if targets and len(targets) > 1 and argument and argument != "전체":
+                reply_parts.append("한 번에 한 명만 멘션해 주세요. 예: /입퇴장 @사용자")
             else:
-                match = re.fullmatch(r"/입퇴장(?:\s+(.+))?", stripped)
-                argument = (match.group(1).strip() if match and match.group(1) else "")
-                raw_chat_id = field(source, "group_id", "groupId", "room_id", "roomId")
-                # /입퇴장 @사용자 형태를 지원한다. LINE의 mention 메타데이터에서
-                # 실제 user_id를 가져오므로 표시 이름이나 텍스트의 @문자에 의존하지 않는다.
-                if targets and len(targets) > 1 and argument and argument != "전체":
-                    reply_parts.append("한 번에 한 명만 멘션해 주세요. 예: /입퇴장 @사용자")
+                if targets and argument and argument != "전체":
+                    target_id = targets[0]
                 else:
-                    if targets and argument and argument != "전체":
-                        target_id = targets[0]
-                    else:
-                        target_id = None if not argument or argument == "전체" else argument
-                    scope_chat_id = None
-                    if not argument:
-                        async with db_connect() as db:
-                            main_room = await (await db.execute(
-                                "SELECT value FROM bot_metadata WHERE key=?", ("main_stats_room",)
-                            )).fetchone()
-                        scope_chat_id = main_room[0] if main_room else None
-                        if not scope_chat_id:
-                            reply_parts.append("ℹ️ 본방이 설정되지 않았어요. /본방설정으로 지정해 주세요.")
-                    if not argument and not scope_chat_id:
-                        rows, first_join, last_left = [], None, None
-                    else:
-                        rows, first_join, last_left = await membership_history(scope_chat_id, target_id, 30)
-                    if target_id:
-                        name = await display_name_for(source_type, raw_chat_id, target_id, api)
-                        lines = [f"👤 {name or target_id}님의 입퇴장 기록", "━━━━━━━━━━━━━━",
-                                 f"🌱 첫 입장: {format_datetime(first_join)}",
-                                 f"👋 마지막 퇴장: {format_datetime(last_left)}", "",
-                                 "📋 최근 기록 · 전체 대화방"]
-                    else:
-                        lines = ["📋 본방 입퇴장 기록" if not argument else "📋 전체 대화방 입퇴장 기록", "━━━━━━━━━━━━━━",
-                                 "최근 기록 30건 · 관리자 전용"]
-                    if not rows:
-                        lines.append("\n기록이 없어요. 봇이 입퇴장 이벤트를 받기 시작한 이후의 기록만 조회할 수 있어요.")
-                    else:
-                        now_local = datetime.now(ZoneInfo(TIMEZONE_NAME))
-                        rooms = {}
-                        for row in rows:
-                            rooms.setdefault(row["chat_id"], []).append(row)
-                        lines.append(f"조회된 방 {len(rooms)}개 · 기록 {len(rows)}건")
-                        for room_rows in rooms.values():
-                            room_id = room_rows[0]["chat_id"] or ""
-                            room_label = next((r["chat_name"] for r in room_rows if r["chat_name"]), None) or f"대화방 ({room_id[-6:]})"
-                            room_label = await group_name_for(room_id, api, force=True, fallback=room_label)
-                            lines.extend(["", "━━━━━━━━━━━━━━", f"🏠 {room_label} · {len(room_rows)}건", "━━━━━━━━━━━━━━"])
-                            for row in room_rows:
-                                member_id = row["user_id"]
-                                row_chat_id = row["chat_id"] or ""
-                                row_source_type = "room" if row_chat_id.startswith("room:") else "group"
-                                row_raw_chat_id = row_chat_id.split(":", 1)[-1]
-                                member_name = await display_name_for(
-                                    row_source_type, row_raw_chat_id, member_id, api
-                                )
-                                label = "🟢 입장" if row["event_type"] == "joined" else "🔴 퇴장"
-                                try:
-                                    event_dt = datetime.fromisoformat(row["occurred_at"])
-                                    if event_dt.tzinfo is None:
-                                        event_dt = event_dt.replace(tzinfo=timezone.utc)
-                                    event_local = event_dt.astimezone(ZoneInfo(TIMEZONE_NAME))
-                                    days_ago = max(0, (now_local.date() - event_local.date()).days)
-                                    ago_label = "오늘" if days_ago == 0 else "어제" if days_ago == 1 else f"{days_ago}일 전"
-                                    time_label = event_local.strftime("%Y.%m.%d %H:%M")
-                                except (ValueError, TypeError):
-                                    ago_label, time_label = "날짜 확인 불가", format_datetime(row["occurred_at"])
-                                lines.extend([
-                                    "",
-                                    f"{label} · {member_name or '알 수 없는 사용자'}",
-                                    f"🕒 {ago_label} · {time_label}",
-                                ])
-                    if not target_id:
-                        lines.append("\n특정 사용자 조회: /입퇴장 사용자ID 또는 /입퇴장 @사용자")
-                    if argument or scope_chat_id:
-                        reply_parts.append("\n".join(lines)[:MAX_REPLY_CHARS])
-        elif command == "db":
-            if not can_use_admin_command:
-                reply_parts.append("사용 권한이 없어요.")
-            else:
-                try:
-                    download_url = await create_database_export()
-                    reply_parts.append(
-                        "📦 데이터베이스 내보내기 완료\n"
-                        "━━━━━━━━━━━━━━\n"
-                        f"🔗 다운로드 링크\n{download_url}\n\n"
-                        f"⏳ 링크는 {EXPORT_TTL // 60}분 동안 유효해요.\n"
-                        "⚠️ 데이터가 포함된 링크이므로 다른 사람과 공유하지 마세요."
-                    )
-                except Exception:
-                    log.exception("DB JSON 내보내기 실패")
-                    reply_parts.append(
-                        "❌ 데이터베이스 내보내기에 실패했어요.\n"
-                        "잠시 후 다시 시도해 주세요.\n"
-                        "문제가 계속되면 관리자에게 문의해 주세요."
-                    )
+                    target_id = None if not argument or argument == "전체" else argument
+                scope_chat_id = None
+                if not argument:
+                    async with db_connect() as db:
+                        main_room = await (await db.execute(
+                            "SELECT value FROM bot_metadata WHERE key=?", ("main_stats_room",)
+                        )).fetchone()
+                    scope_chat_id = main_room[0] if main_room else None
+                    if not scope_chat_id:
+                        reply_parts.append("ℹ️ 본방이 설정되지 않았어요. /본방설정으로 지정해 주세요.")
+                if not argument and not scope_chat_id:
+                    rows, first_join, last_left = [], None, None
+                else:
+                    rows, first_join, last_left = await membership_history(scope_chat_id, target_id, 30)
+                if target_id:
+                    name = await display_name_for(source_type, raw_chat_id, target_id, api)
+                    lines = [f"👤 {name or target_id}님의 입퇴장 기록", "━━━━━━━━━━━━━━",
+                             f"🌱 첫 입장: {format_datetime(first_join)}",
+                             f"👋 마지막 퇴장: {format_datetime(last_left)}", "",
+                             "📋 최근 기록 · 전체 대화방"]
+                else:
+                    lines = ["📋 본방 입퇴장 기록" if not argument else "📋 전체 대화방 입퇴장 기록", "━━━━━━━━━━━━━━",
+                             "최근 기록 30건 · 관리자 전용"]
+                if not rows:
+                    lines.append("\n기록이 없어요. 봇이 입퇴장 이벤트를 받기 시작한 이후의 기록만 조회할 수 있어요.")
+                else:
+                    now_local = datetime.now(ZoneInfo(TIMEZONE_NAME))
+                    rooms = {}
+                    for row in rows:
+                        rooms.setdefault(row["chat_id"], []).append(row)
+                    lines.append(f"조회된 방 {len(rooms)}개 · 기록 {len(rows)}건")
+                    for room_rows in rooms.values():
+                        room_id = room_rows[0]["chat_id"] or ""
+                        room_label = next((r["chat_name"] for r in room_rows if r["chat_name"]), None) or f"대화방 ({room_id[-6:]})"
+                        room_label = await group_name_for(room_id, api, force=True, fallback=room_label)
+                        lines.extend(["", "━━━━━━━━━━━━━━", f"🏠 {room_label} · {len(room_rows)}건", "━━━━━━━━━━━━━━"])
+                        for row in room_rows:
+                            member_id = row["user_id"]
+                            row_chat_id = row["chat_id"] or ""
+                            row_source_type = "room" if row_chat_id.startswith("room:") else "group"
+                            row_raw_chat_id = row_chat_id.split(":", 1)[-1]
+                            member_name = await display_name_for(
+                                row_source_type, row_raw_chat_id, member_id, api
+                            )
+                            label = "🟢 입장" if row["event_type"] == "joined" else "🔴 퇴장"
+                            try:
+                                event_dt = datetime.fromisoformat(row["occurred_at"])
+                                if event_dt.tzinfo is None:
+                                    event_dt = event_dt.replace(tzinfo=timezone.utc)
+                                event_local = event_dt.astimezone(ZoneInfo(TIMEZONE_NAME))
+                                days_ago = max(0, (now_local.date() - event_local.date()).days)
+                                ago_label = "오늘" if days_ago == 0 else "어제" if days_ago == 1 else f"{days_ago}일 전"
+                                time_label = event_local.strftime("%Y.%m.%d %H:%M")
+                            except (ValueError, TypeError):
+                                ago_label, time_label = "날짜 확인 불가", format_datetime(row["occurred_at"])
+                            lines.extend([
+                                "",
+                                f"{label} · {member_name or '알 수 없는 사용자'}",
+                                f"🕒 {ago_label} · {time_label}",
+                            ])
+                if not target_id:
+                    lines.append("\n특정 사용자 조회: /입퇴장 사용자ID 또는 /입퇴장 @사용자")
+                if argument or scope_chat_id:
+                    reply_parts.append("\n".join(lines)[:MAX_REPLY_CHARS])
+        elif route == 'db':
+            try:
+                download_url = await create_database_export()
+                reply_parts.append(
+                    "📦 데이터베이스 내보내기 완료\n"
+                    "━━━━━━━━━━━━━━\n"
+                    f"🔗 다운로드 링크\n{download_url}\n\n"
+                    f"⏳ 링크는 {EXPORT_TTL // 60}분 동안 유효해요.\n"
+                    "⚠️ 데이터가 포함된 링크이므로 다른 사람과 공유하지 마세요."
+                )
+            except Exception:
+                log.exception("DB JSON 내보내기 실패")
+                reply_parts.append(
+                    "❌ 데이터베이스 내보내기에 실패했어요.\n"
+                    "잠시 후 다시 시도해 주세요.\n"
+                    "문제가 계속되면 관리자에게 문의해 주세요."
+                )
 
         if not stripped.startswith("/"):
             async with db_connect() as db:

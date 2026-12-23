@@ -1,0 +1,107 @@
+"""Shared command metadata; argument parsing remains in commands.py."""
+from dataclasses import dataclass
+import re
+
+COMMANDS = {'/내정보':'개인 프로필 및 활동 캘린더','/내순위':'내 채팅 및 레벨 순위','/내소통':'일일 전체 메시지 소통량과 마감 시간','/내기록':'개인 활동 최고 기록','/레벨':'레벨과 경험치','/레벨순위':'누적 경험치 순위'}
+
+COMMAND_ALIASES = {
+    "/도움말": "help",
+    "/도움": "help",
+    "/help": "help",
+    "/통계": "stats",
+    "/stats": "stats",
+    "/통계 대화방": "stats group",
+    "/stats group": "stats group",
+    "/통계 나": "stats me",
+    "/stats me": "stats me",
+    "/통계 전체": "stats all",
+    "/stats all": "stats all",
+    "/멘션": "mentions",
+    "/mentions": "mentions",
+    "/데이터베이스": "db",
+    "/db": "db",
+    "/경고": "warnings",
+    "/경고주의": "warning_alerts",
+    "/소통미달": "low_activity",
+    "/소통설정": "activity_settings",
+    "/역할설정": "role_settings",
+    "/권한설정": "permission_settings",
+    "/키워드": "keyword_settings",
+    "/입퇴장": "membership",
+    "/환영설정": "welcome_settings",
+    "/본방설정": "main_room_settings",
+}
+
+
+SETTINGS_ALIASES = {"본방": "/본방설정", "관리자방": "/관리자방설정", "주간보고": "/분석 설정", "환영": "/환영설정", "역할": "/역할설정", "권한": "/권한설정", "소통": "/소통설정"}
+
+
+SECTIONS = {
+    "개인": [("personal", f"{cmd} — {desc}") for cmd,desc in COMMANDS.items()],
+    '통계': [('stats me','/통계 나 — 내 채팅 통계'), ('stats','/통계 — 본방 누적 통계'), ('stats user','/통계 @사용자 — 개인 통계'), ('stats day','/통계 -7 — 7일 전 통계 (최대 365일)'), ('stats all','/통계 전체 — 전체 통계'), ('stats group','/통계 대화방 — 대화방별 통계')],
+    '분석': [('user_search','/검색 닉네임 — 현재·과거 닉네임 검색 (번호 선택 5분)'), ('user_report','/유저 @사용자 또는 /유저 번호 — 사용자 정보'), ('nickname_report','/닉변 @사용자 또는 /닉변 번호 — 전체 방의 닉네임 변경 15건'), ('weekly_report','/분석 — 이번 주 활동 분석'), ('weekly_report','/분석 지난주 — 지난주 활동'), ('weekly_report','/분석 이번주 — 이번 주 활동'), ('weekly_report','/분석 한달 — 최근 30일'), ('activity_report','/분석 시간대 — 최근 7일'), ('activity_report','/분석 시간대 30 — 기간 지정 (1~90일)')],
+    '관리': [('warnings','/경고 @사용자 — 경고 부여'), ('warnings','/경고 취소 @사용자 — 경고 취소'), ('warnings','/경고 — 경고 현황'), ('warning_alerts','/경고주의 — 기준 도달 조회'), ('low_activity','/소통미달 · /소통미달 -1 — 오늘·어제 미달'), ('activity_settings','/설정 소통 — 소통 기준 설정'), ('keyword_settings','/키워드 설정 안녕 3 — 반응 등록'), ('keyword_settings','/키워드 목록 · /키워드 삭제 안녕 · /키워드 취소'), ('membership','/입퇴장 — 본방 기록'), ('membership','/입퇴장 전체 — 전체 방 기록'), ('membership','/입퇴장 @사용자 — 사용자별 전체 방 기록')],
+    '설정': [('settings_overview','/설정 — 현재 설정'), ('main_room_settings','/설정 본방 · /설정 본방 해제'), ('admin_report_room','/설정 관리자방 · /설정 관리자방 해제'), ('weekly_report','/설정 주간보고 켜기 · /설정 주간보고 끄기'), ('role_settings','/설정 역할 — 역할 이모티콘'), ('permission_settings','/설정 권한 — 직급별 권한'), ('welcome_settings','/설정 환영 — 현재 방 환영 메시지'), ('welcome_settings','/설정 환영 문구 {이름}님, 환영합니다!'), ('welcome_settings','/설정 환영 켜기 · /설정 환영 끄기 · /설정 환영 초기화')],
+}
+
+DELEGATION_NAMES = {"경고": "warnings", "경고주의": "warning_alerts", "소통미달": "low_activity", "소통설정": "activity_settings", "키워드": "keyword_settings", "입퇴장": "membership", "데이터베이스": "db"}
+DELEGABLE = frozenset(DELEGATION_NAMES.values())
+PUBLIC = frozenset({"help", "personal", "stats me", "mentions"})
+HIDDEN = frozenset({"mentions", "db"})
+
+@dataclass(frozen=True, slots=True)
+class CommandSpec:
+    key: str
+    aliases: tuple[str, ...]
+    permission: str
+    hidden: bool
+
+_KEYS = set(COMMAND_ALIASES.values()) | {key for entries in SECTIONS.values() for key, _ in entries}
+REGISTRY = {key: CommandSpec(key, tuple(alias for alias, target in COMMAND_ALIASES.items() if target == key), "public" if key in PUBLIC else "delegated" if key in DELEGABLE else "admin", key in HIDDEN) for key in _KEYS}
+
+def allowed(key, *, admin=False, granted=()):
+    spec = REGISTRY.get(key)
+    return bool(spec and (spec.permission == "public" or admin or (spec.permission == "delegated" and key in granted)))
+
+
+# Ordered argument rules preserve the legacy parser's exact matching semantics.
+# Each rule supplies a command key and optionally a ParsedCommand field.
+ARGUMENT_RULES = (
+    ("help", r"/도움말(?:\s+.+)?", None, False),
+    ("settings_overview", r"/설정(?:\s+.+)?", None, False),
+    ("stats day", r"/통계\s+-(\d+)", "stats_day_offset", True),
+    ("stats user", r"/통계\s+@.+", None, False),
+    ("warnings", r"/경고(?:\s[\s\S]*|$)", None, False),
+    ("low_activity", r"/소통미달(?:\s+-(\d+))?", "low_activity_offset", True),
+    ("membership", r"/입퇴장(?:\s+(.+))?", None, False),
+    ("activity_settings", r"/소통설정(?:\s+(.+))?", "activity_settings_argument", False),
+    ("role_settings", r"/역할설정(?:\s+(.+))?", "role_settings_argument", False),
+    ("permission_settings", r"/권한설정(?:\s+(.+))?", "permission_settings_argument", False),
+    ("keyword_settings", r"/키워드(?:\s+(.+))?", "keyword_settings_argument", False),
+    ("welcome_settings", r"/환영설정(?:[ \t]+([\s\S]*))?", "welcome_settings_argument", False),
+    ("main_room_settings", r"/본방설정(?:[ \t]+(.+))?", "main_room_settings_argument", False),
+    ("user_search", r"/검색(?:\s+.+)?", None, False),
+    ("user_report", r"/유저(?:\s+.+)?", None, False),
+    ("nickname_report", r"/닉변(?:\s+.+)?", None, False),
+    ("activity_report", r"/분석\s+시간대(?:\s+.*)?", None, False),
+    ("weekly_report", r"/(?:분석|주간보고)(?:\s+.*)?", None, False),
+    ("admin_report_room", r"/관리자방설정(?:\s+.*)?", None, False),
+)
+COMPILED_RULES = tuple((key, re.compile(pattern), field, numeric) for key, pattern, field, numeric in ARGUMENT_RULES)
+HEAD_ALIASES = {"/help": "/도움말", "/도움": "/도움말"}
+COLLAPSE_WHITESPACE = frozenset({"/분석", "/주간보고", "/관리자방설정", "/본방설정", "/도움말", "/통계", "/stats", "/소통미달"})
+PERIOD_ALIASES = {"이번 주": "이번주", "지난 주": "지난주", "한 달": "한달"}
+ANALYSIS_PERIODS = {"/분석": "current", "/분석 이번주": "current", "/분석 지난주": "last", "/주간보고": "last", "/분석 한달": "month"}
+
+
+# Execution routes share the same permission policy as help.
+EXECUTION_ROUTES = {'personal': 'personal', 'settings_overview': 'settings_overview', 'user_search': 'user_search', 'activity_report': 'reports', 'admin_report_room': 'reports', 'nickname_report': 'reports', 'user_report': 'reports', 'weekly_report': 'reports', 'main_room_settings': 'main_room_settings', 'help': 'help', 'stats user': 'stats user', 'stats': 'stats_summary', 'stats day': 'stats_summary', 'stats group': 'stats_summary', 'stats all': 'stats all', 'stats me': 'stats me', 'mentions': 'mentions', 'welcome_settings': 'welcome_settings', 'role_settings': 'role_settings', 'permission_settings': 'permission_settings', 'activity_settings': 'activity_settings', 'keyword_settings': 'keyword_settings', 'low_activity': 'low_activity', 'warning_alerts': 'warning_alerts', 'warnings': 'warnings', 'membership': 'membership', 'db': 'db'}
+DENIAL_MESSAGES = {'settings_overview': '사용 권한이 없어요.', 'user_search': '사용 권한이 없어요.', 'activity_report': '사용 권한이 없어요.', 'admin_report_room': '사용 권한이 없어요.', 'nickname_report': '사용 권한이 없어요.', 'user_report': '사용 권한이 없어요.', 'weekly_report': '사용 권한이 없어요.', 'main_room_settings': '🔒 본방 설정은 방장과 관리자만 사용할 수 있어요.', 'stats user': '사용 권한이 없어요.', 'welcome_settings': '🔒 환영 메시지 설정은 방장과 관리자만 사용할 수 있어요.', 'role_settings': '🔒 역할 이모티콘 설정은 관리자 전용이에요.', 'permission_settings': '🔒 권한 설정은 방장과 관리자만 변경할 수 있어요.', 'activity_settings': '🔒 소통 기준 설정은 관리자만 사용할 수 있어요.', 'keyword_settings': '🔒 키워드 설정은 관리자만 사용할 수 있어요.', 'low_activity': '🔒 소통량 관리 명령어는 관리자만 사용할 수 있어요.', 'warning_alerts': '🔒 경고 관리 명령어는 관리자만 사용할 수 있어요.', 'warnings': '🔒 경고 관리 명령어는 관리자만 사용할 수 있어요.', 'membership': '🔒 입퇴장 기록은 관리자만 조회할 수 있어요.', 'db': '사용 권한이 없어요.'}
+
+def resolve_execution(key, *, admin=False, granted=()):
+    if key is None:
+        return None, None
+    route = EXECUTION_ROUTES.get(key)
+    if route is None or not allowed(key, admin=admin, granted=granted):
+        return None, DENIAL_MESSAGES.get(key, "사용 권한이 없어요.")
+    return route, None
