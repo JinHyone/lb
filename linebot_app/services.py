@@ -11,9 +11,10 @@ from .stats_filter import is_countable_message
 
 
 async def _increment_message_stats(db, message_id: int, user_id: str, created_at: str):
+    # PostgreSQL DATE 컬럼에는 ISO 문자열이 아닌 datetime.date 객체를 전달한다.
     local_date = datetime.fromisoformat(created_at.replace("Z", "+00:00")).astimezone(
         ZoneInfo(settings.timezone)
-    ).date().isoformat()
+    ).date()
     inserted = await db.execute(
         "INSERT INTO counted_messages(message_id,user_id,local_date) VALUES(?,?,?) ON CONFLICT(message_id) DO NOTHING RETURNING message_id",
         (message_id, user_id, local_date),
@@ -243,12 +244,12 @@ async def statistics(chat_id: str | None = None, day_offset: int = 0):
                    COALESCE((SELECT SUM(total_count) FROM user_message_stats),0) AS total,
                    COALESCE((SELECT SUM(message_count) FROM daily_user_message_stats WHERE activity_date=?),0) AS day_count,
                    (SELECT COUNT(*) FROM daily_user_message_stats WHERE activity_date=? AND message_count>0) AS users""",
-            (selected_date.isoformat(), selected_date.isoformat()),
+            (selected_date, selected_date),
         )).fetchone()
         top = await (await db.execute(
             """SELECT user_id, message_count AS count FROM daily_user_message_stats
                WHERE activity_date=? ORDER BY message_count DESC, user_id""",
-            (selected_date.isoformat(),),
+            (selected_date,),
         )).fetchall()
     return {"total": aggregate["total"], "day_count": aggregate["day_count"],
             "users": aggregate["users"], "top": top, "date": selected_date.isoformat(),

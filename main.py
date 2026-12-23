@@ -704,7 +704,7 @@ async def callback(request: Request):
                         """SELECT
                                COALESCE((SELECT total_count FROM user_message_stats WHERE user_id=?),0) AS total_count,
                                COALESCE((SELECT message_count FROM daily_user_message_stats WHERE user_id=? AND activity_date=?),0) AS today_count""",
-                        (target_id, target_id, local_start.date().isoformat()),
+                        (target_id, target_id, local_start.date()),
                     )).fetchone()
 
                 target_name = await display_name_for(
@@ -752,7 +752,7 @@ async def callback(request: Request):
                         """SELECT
                                COALESCE((SELECT total_count FROM user_message_stats WHERE user_id=?),0) AS total_count,
                                COALESCE((SELECT message_count FROM daily_user_message_stats WHERE user_id=? AND activity_date=?),0) AS today_count""",
-                        (user_id, user_id, local_start.date().isoformat()),
+                        (user_id, user_id, local_start.date()),
                     )).fetchone()
                 raw_chat_id = field(source, "group_id", "groupId", "room_id", "roomId")
                 user_name = await display_name_for(
