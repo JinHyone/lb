@@ -29,18 +29,18 @@ async def save_name(db,user,name):
         if old and old['display_name'] and old['display_name']!=name:
             await db.execute('INSERT INTO nickname_history(user_id,old_name,new_name,changed_at) VALUES(?,?,?,?)',(user,old['display_name'],name,now))
         await db.execute('INSERT INTO users(user_id,first_seen,last_seen,display_name,display_name_updated_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET display_name=excluded.display_name,display_name_updated_at=excluded.display_name_updated_at',(user,now,now,name,now))
-async def profile(chat,user,name):
+async def profile(chat,user,name,room_name="본방"):
     end=today(); start=end-timedelta(days=6)
     async with db_connect() as db:
-        data=await messages(db,chat,user=user); main=await meta(db,'main_stats_room')
-        membership=await rows(db,'SELECT event_type,occurred_at FROM membership_events WHERE chat_id=? AND user_id=? ORDER BY occurred_at',main or '',user)
+        data=await messages(db,chat,user=user)
+        membership=await rows(db,'SELECT event_type,occurred_at FROM membership_events WHERE chat_id=? AND user_id=? ORDER BY occurred_at',chat,user)
         warnings=await rows(db,'SELECT COUNT(*) AS n FROM moderation_warnings WHERE chat_id=? AND target_id=?',chat,user)
         changes=await rows(db,'SELECT COUNT(*) AS n FROM nickname_history WHERE user_id=?',user)
     daily=[((start+timedelta(days=i)).strftime('%m/%d'),sum(t.date()==start+timedelta(days=i) for _,t in data)) for i in range(7)]
     first=next((r['occurred_at'] for r in membership if r['event_type']=='joined'),None)
     last=max((t for _,t in data),default=None)
     metrics=[('오늘 채팅',f'{daily[-1][1]:,}개'),('보존 기간 누적',f'{len(data):,}개'),('최근 7일',f'{sum(v for _,v in daily):,}개'),('일평균',f'{sum(v for _,v in daily)/7:.1f}개'),('마지막 유효 채팅',last.strftime('%m/%d %H:%M') if last else '기록 없음'),('누적 경고',warnings[0]['n']),('본방 입장',sum(r['event_type']=='joined' for r in membership)),('본방 퇴장',sum(r['event_type']=='left' for r in membership)),('닉네임 변경',changes[0]['n']),('본방 최초 입장',datetime.fromisoformat(first).astimezone(TZ).strftime('%Y.%m.%d') if first else '기록 없음')]
-    return images.payload("profile",name,metrics,daily)
+    return images.payload("profile",name,metrics,daily,room_name=room_name)
 async def history(user,name):
     async with db_connect() as db: data=await rows(db,'SELECT old_name,new_name,changed_at FROM nickname_history WHERE user_id=? ORDER BY id DESC LIMIT 15',user)
     return images.payload("history",name,[dict(r,changed_at=datetime.fromisoformat(r['changed_at']).astimezone(TZ).strftime('%Y.%m.%d %H:%M')) for r in data])

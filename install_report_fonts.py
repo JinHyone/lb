@@ -20,3 +20,16 @@ for weight in ('Regular', 'Bold'):
     ImageFont.truetype(str(temp), 24)
     temp.replace(target)
     print('Installed', name)
+
+# Color emoji uses a bitmap strike (usually 109 px), scaled by the renderer.
+name = 'NotoColorEmoji.ttf'
+target = root / name
+try:
+    ImageFont.truetype(str(target), 109)
+except OSError:
+    temp = target.with_suffix('.tmp')
+    with urlopen('https://raw.githubusercontent.com/googlefonts/noto-emoji/main/fonts/NotoColorEmoji.ttf', timeout=90) as response:
+        temp.write_bytes(response.read())
+    ImageFont.truetype(str(temp), 109)
+    temp.replace(target)
+print('Emoji font ready')

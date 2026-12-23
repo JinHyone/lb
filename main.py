@@ -655,13 +655,26 @@ async def callback(request: Request):
                 else:
                     target = targets[0]
                     name = await display_name_for(source_type, raw_chat_id, target, api, force_refresh=True) or "이름 미확인"
-                    payload = await (reports.profile(chat_id,target,name) if command == "user_report" else reports.history(target,name))
+                    if command == "nickname_report":
+                        payload = await reports.history(target,name)
+                    else:
+                        async with db_connect() as db:
+                            main = await reports.meta(db,"main_stats_room")
+                        if not main:
+                            reply_parts.append("/본방설정으로 본방을 먼저 지정해 주세요.")
+                        else:
+                            payload = await reports.profile(main,target,name,await group_name_for(main,api) or "본방")
             elif command == "activity_report":
                 parts = stripped.split()
                 if len(parts)>3 or (len(parts)==3 and (not parts[2].isdigit() or not 1<=int(parts[2])<=90)):
                     reply_parts.append("사용법: /분석 시간대 [1~90일]")
                 else:
-                    payload = await reports.activity(chat_id,await group_name_for(chat_id,api) or "현재 대화방",int(parts[2]) if len(parts)==3 else 7)
+                    async with db_connect() as db:
+                        main = await reports.meta(db,"main_stats_room")
+                    if not main:
+                        reply_parts.append("/본방설정으로 본방을 먼저 지정해 주세요.")
+                    else:
+                        payload = await reports.activity(main,await group_name_for(main,api) or "본방",int(parts[2]) if len(parts)==3 else 7)
             elif stripped in {"/분석 설정 켜기", "/분석 설정 끄기", "/주간보고 설정 켜기", "/주간보고 설정 끄기"}:
                 async with db_connect() as db:
                     await reports.put(db,"weekly_enabled","true" if stripped.endswith("켜기") else "false")
@@ -697,46 +710,10 @@ async def callback(request: Request):
                     f"현재까지 이 방에서 반영된 메시지: {counted:,}개"
                 )
         elif command == "help":
-            reply_parts.append(
-                "📖 봇 명령어 안내\n"
-                "━━━━━━━━━━━━━━\n"
-                "• /도움말 — 명령어 목록 보기\n\n"
-                "📊 통계\n"
-                "• /통계 — 본방 누적 통계 (관리자 전용)\n"
-                "• /통계 나 — 내 활동 기록 (누구나 사용 가능)\n"
-                "• /통계 @사용자 — 특정 사용자 통계 (방장·관리자 전용)\n"
-                "• /통계 -1 — 어제 통계 (관리자 전용)\n"
-                "• /통계 전체 · /통계 대화방 — 관리자 전용\n"
-                "• /본방설정 — 현재 대화방을 통계 본방으로 지정 (관리자 전용)\n"
-                "• /본방설정 해제 — 본방 집계 중지 (관리자 전용)\n\n"
-                "📈 상세 분석 (관리자 전용)\n"
-                "• /유저 @사용자 — 사용자 종합 정보\n"
-                "• /닉변 @사용자 — 최근 닉네임 변경 기록\n"
-                "• /분석 시간대 [일수] — 시간대별 활동 (기본 7일, 최대 90일)\n"
-                "• /분석 [지난주] — 지난주 본방 활동 분석\n"
-                "• /분석 이번주 /분석 한달 — 본방 기간 분석 (관리자 전용)\n"
-                "• /관리자방설정 [확인/해제] — 분석 수신방 지정 (관리자 전용)\n"
-                "• /분석 설정 켜기/끄기 — 월요일 관리자방 자동 발송\n"
-                "※ 상세 분석은 보존된 메시지 기준입니다.\n\n"
-                "⚖️ 경고 관리 (관리자 전용)\n"
-                "• /경고 @사용자 — 경고 부여 / /경고 취소 @사용자 — 경고 취소\n"
-                "• /경고 — 경고 현황 / /경고주의 — 경고 기준 도달 사용자\n"
-                "• /소통미달 — 오늘 미달 사용자 / /소통미달 -1 — 어제 미달 사용자\n"
-                "• /소통설정 — 소통 기준 및 이모티콘 설정\n"
-                "• /역할설정 — 역할별 이름 이모티콘 설정\n"
-                "• /권한설정 — 직급별 명령어 권한 설정\n"
-                "• /키워드 — 키워드 반응 설정 및 목록\n"
-                f"• 현재 기준 — {configured_group_emoji_label()} · 남성 {MALE_DAILY_MIN_MESSAGES}개 / 여성 {FEMALE_DAILY_MIN_MESSAGES}개\n\n"
-                "👥 입퇴장 기록 (관리자 전용)\n"
-                "• /입퇴장 — 본방의 최근 입퇴장 기록\n"
-                "• /입퇴장 전체 — 모든 방의 최근 기록 / /입퇴장 @사용자 — 사용자별 전체 기록\n"
-                "※ 모든 대화방의 입퇴장을 기록하며, 조회 결과를 실제 그룹 이름별로 구분하고 경과 일수를 표시합니다.\n\n"
-                "👋 입장 환영 메시지 (관리자 전용)\n"
-                "• /환영설정 — 환영 메시지 설정 및 상태 확인\n"
-                "• /환영설정 문구 (내용) — 환영 문구 설정 ( {이름} 사용 가능 )\n"
-                "• /환영설정 켜기 · /환영설정 끄기 — 환영 메시지 활성화 / 비활성화\n"
-                "• /환영설정 초기화 — 환영 메시지 설정 초기화"
-            )
+            from linebot_app.help_text import build_help
+            reply_parts.append(build_help(
+                f"{configured_group_emoji_label()} · 남성 {MALE_DAILY_MIN_MESSAGES}개 / 여성 {FEMALE_DAILY_MIN_MESSAGES}개"
+            ))
         elif command in {"stats", "stats group", "stats day", "stats all", "stats user"} and not elevated_admin:
             reply_parts.append("🔒 관리자 전용 명령어예요.\n이 기능은 방장과 관리자만 사용할 수 있어요.")
         elif command == "stats user":

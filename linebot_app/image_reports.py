@@ -3,15 +3,12 @@ import asyncio, io, os, secrets, time, logging
 from PIL import Image, ImageDraw, ImageFont
 from .config import settings
 NAVY='#172B40'; GRAY='#64748B'; GREEN='#15803D'; BG='#F1F5F9'
-from .report_fonts import font
+from .report_text import draw_text
 def render(p):
     kind=p['kind']; a=p['args']; h=760 if kind!='history' else max(300,160+len(a[1])*76)
     im=Image.new('RGB',(1200,h),BG); d=ImageDraw.Draw(im)
     def txt(x,y,s,size=25,color=NAVY,anchor='la',limit=None):
-        f=font(size, bold=size>=30); s=str(s).replace('\n',' ')
-        if limit:
-            while len(s)>1 and d.textlength(s,font=f)>limit: s=s[:-2]+'…'
-        d.text((x,y),s,font=f,fill=color,anchor=anchor)
+        draw_text(im,x,y,s,size,color,anchor,limit)
     def card(x,y,w,h,c='white'): d.rounded_rectangle((x,y,x+w,y+h),radius=16,fill=c)
     def header(title,sub):
         card(20,20,1160,100,NAVY); txt(44,32,title,38,'white'); txt(44,82,sub,23,'#C5D4E3',limit=1100)
@@ -24,7 +21,7 @@ def render(p):
             if v: card(cx-step*.27,y+h-35-bh,step*.54,bh,GREEN if v==mx else '#91ADC4')
             txt(cx,y+h-40-bh,f'{v:,}',19,GRAY,'ms'); txt(cx,y+h-27,k,20,GRAY,'ma')
     if kind=='profile':
-        name,m,days=a; header('사용자 종합 정보',name)
+        name,m,days=a; header('사용자 종합 정보',name+' · 집계: '+p.get('room_name','본방'))
         for i,(k,v) in enumerate(m[:4]): metric(20+i*292,135,284,k,v)
         card(20,250,650,480); txt(42,270,'최근 7일 활동',30); bars(40,340,610,340,days)
         card(684,250,496,480); txt(706,270,'관리 정보',30)
@@ -78,4 +75,6 @@ async def message(p):
                 for v in node.values(): walk(v)
             elif isinstance(node,list):
                 for v in node: walk(v)
-        walk(bubble); return TextMessage(text=('이미지 생성 실패 · 텍스트 대체\n'+'\n'.join(lines))[:4500])
+        walk(bubble)
+        if p.get('room_name'): lines.insert(0,'집계: '+p['room_name'])
+        return TextMessage(text=('이미지 생성 실패 · 텍스트 대체\n'+'\n'.join(lines))[:4500])
