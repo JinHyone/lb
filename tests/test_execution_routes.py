@@ -6,7 +6,7 @@ from linebot_app.command_registry import REGISTRY, EXECUTION_ROUTES, allowed, re
 class ExecutionTests(unittest.TestCase):
     def test_all_registered_commands_have_routes(self):
         self.assertEqual(set(REGISTRY), set(EXECUTION_ROUTES))
-        tree = ast.parse((Path(__file__).resolve().parents[1] / 'main.py').read_text())
+        tree = ast.parse((Path(__file__).resolve().parents[1] / 'linebot_app' / 'message_handler.py').read_text())
         routes = {n.comparators[0].value for n in ast.walk(tree) if isinstance(n, ast.Compare) and isinstance(n.left, ast.Name) and n.left.id == 'route' and isinstance(n.comparators[0], ast.Constant)}
         self.assertEqual(routes, set(EXECUTION_ROUTES.values()))
         self.assertFalse(any(isinstance(n, ast.Name) and n.id == 'command_authorized' for n in ast.walk(tree)))

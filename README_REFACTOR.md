@@ -177,3 +177,13 @@ Ordered compiled argument rules, head aliases, whitespace normalization and anal
 
 ### Phase 7C — central execution gate
 All registered command keys map to execution routes. The callback checks the shared permission policy once before entering a route, preserving existing denial messages. Keyword setup session checks and nickname-based role identification remain unchanged by request. Actual command bodies remain in main.py; function extraction is a subsequent refactor. No schema or deployment changes. Tests cover route completeness and the permission matrix, not live LINE/PostgreSQL behavior.
+
+### Phase 7D — 웹훅 처리 분리
+
+- `main.py`는 FastAPI 초기화, 수명주기, 운영 API를 유지하고 `/callback` 라우터를 등록한다.
+- `linebot_app/webhook.py`: 기존 서명 검증과 이벤트 순서, 그룹 참여 시 이름 갱신을 유지하며 메시지/입퇴장 이벤트를 전달한다.
+- `linebot_app/membership_handler.py`: 기존 입퇴장 기록 및 환영 메시지 처리.
+- `linebot_app/message_handler.py`: 메시지 저장, 권한 판정, 키워드 세션, 명령 실행 및 공통 답장. `execute_command`를 별도 함수로 추출하고 직접 응답 여부 및 멘션 claim을 반환한다. 운영 중 변경되는 역할/소통 설정은 초기화와 실행이 같은 모듈 전역 상태를 사용하도록 유지했다.
+- 사용하지 않던 main의 LINE Configuration 객체와 중복 관리자 판정 지역 변수를 제거했다. 기존 Flex 모듈은 이미지 보고서의 대체 경로에서 참조하므로 삭제하지 않았다.
+- 명령어/권한 정책, 도움말, DB 스키마, 환경변수, 이미지 디자인은 변경하지 않았다. 닉네임 인증 및 키워드 세션 권한 동작도 그대로 유지한다.
+- 단위 테스트 54개 통과. 신규 웹훅 테스트는 AST로 추출한 실제 함수에 모의 의존성을 주입해 이벤트 순서, 서명 누락, 중복 메시지 조기 종료를 확인한다. 현재 환경에 LINE SDK와 asyncpg가 없어 실제 모듈 import 및 서버/DB 통합 테스트는 하지 못했다. 개별 명령 핸들러 및 공통 이미지 엔진 추가 분리는 후속 작업이다.
