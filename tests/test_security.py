@@ -1,5 +1,5 @@
 import unittest
-from linebot_app.security import token_matches
+from linebot_app.permissions import token_matches
 
 class TokenTests(unittest.TestCase):
     def test_empty(self):

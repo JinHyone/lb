@@ -187,3 +187,27 @@ All registered command keys map to execution routes. The callback checks the sha
 - 사용하지 않던 main의 LINE Configuration 객체와 중복 관리자 판정 지역 변수를 제거했다. 기존 Flex 모듈은 이미지 보고서의 대체 경로에서 참조하므로 삭제하지 않았다.
 - 명령어/권한 정책, 도움말, DB 스키마, 환경변수, 이미지 디자인은 변경하지 않았다. 닉네임 인증 및 키워드 세션 권한 동작도 그대로 유지한다.
 - 단위 테스트 54개 통과. 신규 웹훅 테스트는 AST로 추출한 실제 함수에 모의 의존성을 주입해 이벤트 순서, 서명 누락, 중복 메시지 조기 종료를 확인한다. 현재 환경에 LINE SDK와 asyncpg가 없어 실제 모듈 import 및 서버/DB 통합 테스트는 하지 못했다. 개별 명령 핸들러 및 공통 이미지 엔진 추가 분리는 후속 작업이다.
+
+## Phase 7E — 파일 구조 및 이미지 렌더링 통합
+- `render_engine.py`: 폰트 탐색, grapheme/emoji 처리, 카드 배경, 구분선, 진행률, 히트맵 색상, PNG 인코딩, 분석/개인 레이아웃을 통합. 기존 레이아웃별 색상과 좌표 유지.
+- `image_reports.py`: 기존 이미지 전송 및 텍스트 대체 경로 유지. 이전 Flex payload 생성기는 내부 fallback 함수로 이동(실제 Flex 발송은 하지 않음).
+- 명령어 파싱 및 도움말을 `command_registry.py`, 토큰 검사를 `permissions.py`, 읽기 재시도를 `line_client.py`, 개인 응답을 `personal.py`, 오류 알림을 `monitoring.py`에 통합. 사용자 검색/방 이름/웹 경고는 `services.py`, 유효 메시지 필터는 `line_utils.py`로 이동.
+- 테스트는 6개 파일로 통합; `python -m unittest discover -s tests -v` 실행. 8개 PNG 레이아웃 샘플의 Phase 7D 대비 SHA-256 일치 확인(동일 로컬 폰트 환경). 실제 LINE/DB 연결 테스트는 별도 필요.
+- 백업 스크립트 3개와 Dockerfile은 기존 외부 호출 및 배포 호환성을 위해 유지. 분석 지표 모듈도 독립적인 순수 함수 테스트를 위해 유지. 기존 문서의 과거 파일 경로는 이전 버전 설명이며 현재 경로는 위 내용 참조.
+- 닉네임 기반 관리자 인증, 키워드 세션 권한, 경험치, DB 스키마, 명령어 및 도움말 내용 변경 없음.
+
+### Phase 7F — 안정화 1차
+- LINE/웹 경고 취소의 SQL을 공통 원자적 UPDATE로 통합. 이미 취소된 경고를 성공으로 보고하지 않도록 RETURNING 결과 사용.
+- FastAPI lifespan에 AsyncExitStack 적용: 시작 실패 또는 종료 중 개별 정리 실패 시에도 등록된 나머지 자원 정리 시도.
+- DB 초기화 취소 시에도 풀 정리 시도.
+- 경고 취소 SQL 및 잘못된 웹훅 서명 회귀 테스트 추가. 기존 명령어/도움말/권한/이미지 디자인 유지.
+- 실제 LINE SDK 및 PostgreSQL 서버가 없는 환경에서 단위 테스트만 실행. 실제 동시성, 배포 및 외부 API 통합 검증은 남아 있음. 메시지 저장 이후 명령 실행 실패 시 재전송으로 명령이 복구되지 않는 기존 한계도 남아 있음.
+
+### Phase 7G
+- Extracted all 21 execution routes into independent async functions in message_handler.py; dispatch uses COMMAND_HANDLERS after existing authorization. Shared mutable settings remain in the same module. No command/help changes or new modules.
+- Updated route coverage test and added mocked dispatch/room-setting tests. Live LINE/PostgreSQL integration remains unverified.
+
+### Phase 7H — CommandContext
+- All 21 command handlers and execute_command now accept one keyword-constructed, frozen/slotted per-message context. ParsedCommand is the sole source of parsed arguments. The reply list remains shared and mention claims retain their existing return contract.
+- No public command, help, schema, authentication, or keyword-session policy changes. No new project files.
+- 60 unit tests passed locally; live LINE/PostgreSQL integration remains unverified.

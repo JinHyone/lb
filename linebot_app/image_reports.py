@@ -4,19 +4,17 @@ from functools import lru_cache
 from PIL import Image, ImageDraw, ImageFont
 from .config import settings
 NAVY='#172B40'; GRAY='#64748B'; GREEN='#15803D'; BG='#F1F5F9'
-from .report_text import draw_text
+from .render_engine import draw_text, render_personal, render_analysis, png_bytes, card_background
 def render(p):
     if p['kind']=='personal':
-        from .personal_render import render_personal
         return render_personal(*p['args'])
     if p['kind'] in ('weekly','activity'):
-        from .minimal_reports import render_analysis
         return render_analysis(p)
     kind=p['kind']; a=p['args']; h=1040 if kind=='weekly' else 950 if kind=='activity' else 760 if kind!='history' else max(300,160+len(a[1])*76)
     im=Image.new('RGB',(1200,h),BG); d=ImageDraw.Draw(im)
     def txt(x,y,s,size=25,color=NAVY,anchor='la',limit=None):
         draw_text(im,x,y,s,size,color,anchor,limit)
-    def card(x,y,w,h,c='white'): d.rounded_rectangle((x,y,x+w,y+h),radius=16,fill=c)
+    def card(x,y,w,h,c='white'): card_background(d,x,y,w,h,16,c)
     def header(title,sub):
         card(20,20,1160,100,NAVY); txt(44,32,title,38,'white'); txt(44,82,sub,23,'#C5D4E3',limit=1100)
     def metric(x,y,w,label,value):
@@ -81,7 +79,7 @@ def render(p):
         for i,(k,v) in enumerate([('입장',joins),('퇴장',leaves),('경고',warnings)]):
             txt(739,820+i*39,k,23,GRAY); txt(1155,820+i*39,f'{v}회',24,NAVY,'ra')
         retained,eligible=p.get('retention',(0,0)); txt(739,955,'7일 이내 신규 활동',20,GRAY); txt(1155,955,f'{retained}/{eligible}명' if eligible else '대상 없음',22,NAVY,'ra')
-    out=io.BytesIO(); im.save(out,format='PNG',optimize=True); return out.getvalue()
+    return png_bytes(im)
 @lru_cache(maxsize=16)
 def cached_render(serialized):
     return render(json.loads(serialized))
@@ -103,8 +101,7 @@ async def message(p):
         if p['kind']=='personal':
             from .personal import lines
             return TextMessage(text="\n".join(lines(*p['args']))[:4500])
-        from . import flex_reports as f
-        bubble=getattr(f,p['kind'])(*p['args']); lines=[]
+        bubble=FALLBACK_BUILDERS[p['kind']](*p['args']); lines=[]
         def walk(node):
             if isinstance(node,dict):
                 if node.get('type')=='text': lines.append(node['text'])
@@ -114,3 +111,40 @@ async def message(p):
         walk(bubble)
         if p.get('room_name'): lines.insert(0,'집계: '+p['room_name'])
         return TextMessage(text=('이미지 생성 실패 · 텍스트 대체\n'+'\n'.join(lines))[:4500])
+
+
+"""LINE Flex payloads; no external image or chart service required."""
+FALLBACK_NAVY='#172B40'; FALLBACK_GREEN='#15803D'; FALLBACK_GRAY='#64748B'
+def fallback_text(value, size='sm', color='#172B40', bold=False):
+    return {'type':'text','text':str(value) or '—','size':size,'color':color,'weight':'bold' if bold else 'regular','wrap':True}
+def fallback_box(items, layout='vertical', **kw):
+    return {'type':'box','layout':layout,'contents':items,**kw}
+def fallback_row(label,value):
+    return fallback_box([fallback_text(label,color=FALLBACK_GRAY),dict(fallback_text(value,bold=True),align='end')],'horizontal',spacing='sm')
+def fallback_section(label): return fallback_text(label,'md',bold=True)
+def fallback_sep(): return {'type':'separator','margin':'md'}
+def fallback_bar(label,n,maximum):
+    width=max(1,round(100*n/max(1,maximum))) if n else 0
+    track=fallback_box([fallback_box([{'type':'filler'}],height='10px',width=f'{width}%',backgroundColor=FALLBACK_GREEN,cornerRadius='4px')] if width else [{'type':'filler'}],height='10px',backgroundColor='#E2E8F0',cornerRadius='4px')
+    return fallback_box([fallback_row(label,f'{n:,}개'),track],spacing='xs')
+def fallback_bubble(title,subtitle,items):
+    return {'type':'bubble','size':'giga','header':fallback_box([fallback_text(title,'xl','#FFFFFF',True),fallback_text(subtitle,'xs','#B7C8D9')],backgroundColor=FALLBACK_NAVY,paddingAll='20px',spacing='sm'),'body':fallback_box(items,spacing='md',paddingAll='20px'),'footer':fallback_box([fallback_text('관리자 전용','xs',FALLBACK_GRAY)],backgroundColor='#F1F5F9')}
+def fallback_profile(name,metrics,days):
+    return fallback_bubble('사용자 종합 정보',name,[fallback_section('활동 정보'),*[fallback_row(k,v) for k,v in metrics[:5]],fallback_sep(),fallback_section('최근 7일 활동'),*[fallback_bar(k,v,max(n for _,n in days)) for k,v in days],fallback_sep(),fallback_section('관리 정보'),*[fallback_row(k,v) for k,v in metrics[5:]]])
+def fallback_history(name,records):
+    items=[fallback_section(name),fallback_text(f'최근 변경 {len(records)}건 표시',color=FALLBACK_GRAY)]
+    for r in records: items += [fallback_sep(),fallback_text(f"{r['old_name']} → {r['new_name']}", 'md',bold=True),fallback_text(r['changed_at'], 'xs',FALLBACK_GRAY)]
+    if not records: items.append(fallback_text('변경 기록이 없습니다.'))
+    return fallback_bubble('닉네임 변경 기록','최신 변경순',items)
+def fallback_activity(name,days,counts,heat):
+    total=sum(counts); peak=max(counts); labels=[f'{i:02d}~{i+3:02d}시' for i in range(0,24,3)]
+    items=[fallback_text(f'{total:,}개','xxl',FALLBACK_GREEN,True),fallback_row('최다 활동',labels[counts.index(peak)] if total else '기록 없음'),fallback_sep(),*[fallback_bar(k,v,peak) for k,v in zip(labels,counts)],fallback_sep(),fallback_section('요일별 활동 패턴'),fallback_box([fallback_text('요일','xxs'),*[fallback_text(f'{i:02d}','xxs') for i in range(0,24,3)]],'horizontal')]
+    colors=['#EDF5F0','#CDE7D6','#9ACFAE','#55AA78','#16834A']; mx=max(max(r) for r in heat)
+    for label,values in zip('월화수목금토일',heat):
+        items.append(fallback_box([fallback_text(label,'xs'),*[fallback_box([{'type':'filler'}],height='15px',backgroundColor=colors[0 if not n else min(4,1+int(3*n/max(1,mx)))],cornerRadius='2px') for n in values]],'horizontal',spacing='xs'))
+    return fallback_bubble('시간대별 활동 분석',f'{name} · 최근 {days}일',items)
+def fallback_weekly(name,period,total,previous,users,days,top,joins,leaves,warnings):
+    change=f'{(total-previous)/previous:+.1%}' if previous else '비교 기준 없음'
+    return fallback_bubble('주간 활동 분석',f'{name} · {period}',[fallback_text(f'{total:,}개','xxl',FALLBACK_GREEN,True),fallback_row('지난주 대비',change),fallback_row('활동 인원',f'{users}명'),fallback_sep(),fallback_section('요일별 활동량'),*[fallback_bar(k,v,max(n for _,n in days)) for k,v in days],fallback_sep(),fallback_section('활동 TOP 3'),*[fallback_row(k,f'{v:,}개') for k,v in top],fallback_sep(),fallback_section('그룹 변동'),fallback_row('입장',joins),fallback_row('퇴장',leaves),fallback_row('경고',warnings)])
+
+FALLBACK_BUILDERS = {"profile": fallback_profile, "history": fallback_history, "activity": fallback_activity, "weekly": fallback_weekly}

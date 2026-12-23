@@ -59,3 +59,15 @@ def lines(command,p):
     if command=='/내순위': return ['나의 활동 순위',*[f'{label} · {rank(r)} · {n:,}개' for label,(r,n) in zip(('오늘','이번 주','최근 30일'),p['ranks'])],f"전체 레벨 · {rank(p['rank'])}"]
     if command=='/내기록': return ['나의 활동 기록',f"최고 일일 {p['peak']:,}개",f"최고 주간 {p['peak_week']:,}개",f"최장 연속 {p['best']}일",f"현재 연속 {p['current']}일"]
     return [p['name'],f"Lv. {p['level']} · {p['xp']:,} / {p['need']:,} EXP",f"다음 레벨까지 {p['need']-p['xp']:,} EXP",f"누적 {p['total']:,} EXP",f"전체 레벨 순위 {rank(p['rank'])}",f"활동 {p['active']}일 · 연속 {p['current']}일"]
+
+
+# personal_handler
+"""Personal command dispatch, independent of webhook routing."""
+async def personal_response(command, user_id, threshold, display_name):
+    from .image_reports import message, payload
+    data = await snapshot(user_id, threshold, display_name) if user_id else None
+    if data is None:
+        return '본방 또는 사용자 정보가 확인되지 않았어요.', None
+    if command in {'/레벨', '/레벨순위'}:
+        return '\n'.join(lines(command, data)), None
+    return None, await message(payload('personal', command, data))

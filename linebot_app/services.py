@@ -1,13 +1,22 @@
-from __future__ import annotations
 
+from __future__ import annotations
 import os
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
-
 from .config import settings
 from .database import db_connect
 from .line_utils import iso_now, utc_now
-from .stats_filter import is_countable_message
+from .line_utils import is_countable_message
+import json
+import time
+import logging
+from .line_utils import field
+from .line_client import retry_read
+from datetime import datetime, timezone
+from fastapi import HTTPException
+
+
+
 
 
 async def _increment_message_stats(db, message_id: int, user_id: str, created_at: str):
@@ -390,3 +399,106 @@ async def cleanup_old_data():
         # Keep identifiers permanently: deleting them allows old webhook replays to inflate XP.
         await db.commit()
 
+
+
+# user_search
+"""Bounded, literal nickname lookup; never expose internal user IDs in chat."""
+
+async def search_users(query):
+    query = query.strip()[:100]
+    if not query: return []
+    async with db_connect() as db:
+        result = await (await db.execute("""SELECT u.user_id,u.display_name,u.last_seen FROM users u
+            WHERE strpos(lower(coalesce(u.display_name,'')),lower(?))>0 OR EXISTS
+            (SELECT 1 FROM nickname_history h WHERE h.user_id=u.user_id AND
+            (strpos(lower(h.old_name),lower(?))>0 OR strpos(lower(h.new_name),lower(?))>0))
+            ORDER BY u.last_seen DESC,u.user_id LIMIT 21""",(query,query,query))).fetchall()
+    return [dict(r) for r in result]
+
+async def remember_results(chat, caller, found):
+    import json, time, hashlib
+    key = 'search:' + hashlib.sha256(json.dumps([chat,caller]).encode()).hexdigest()
+    async with db_connect() as db:
+        await db.execute('INSERT INTO bot_metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(key,json.dumps([time.time()+300, [r['user_id'] for r in found[:20]]])))
+
+async def selected_user(chat, caller, number):
+    import json, time, hashlib
+    key = 'search:' + hashlib.sha256(json.dumps([chat,caller]).encode()).hexdigest()
+    async with db_connect() as db:
+        row = await (await db.execute('SELECT value FROM bot_metadata WHERE key=?',(key,))).fetchone()
+        if not row: return None
+        expires, ids = json.loads(row['value'])
+        if expires < time.time() or not 1 <= number <= len(ids): return None
+        result = await (await db.execute('SELECT user_id,display_name FROM users WHERE user_id=?',(ids[number-1],))).fetchone()
+        return dict(result) if result else None
+
+
+# group_names
+"""Persistent group-name cache using the existing metadata table."""
+
+log = logging.getLogger(__name__)
+REFRESH_SECONDS = 3600
+
+
+async def group_name_for(chat_id, api, *, force=False, fallback=None):
+    if not chat_id or not chat_id.startswith('group:'):
+        return fallback
+    key = f'group_name:{chat_id}'
+    cached = {}
+    try:
+        async with db_connect() as db:
+            row = await (await db.execute('SELECT value FROM bot_metadata WHERE key=?', (key,))).fetchone()
+        if row:
+            cached = json.loads(row['value'])
+        if not force and time.time() - cached.get('checked_at', 0) < REFRESH_SECONDS:
+            return cached.get('name') or fallback
+        name = cached.get('name')
+        try:
+            summary = await retry_read(lambda: api.get_group_summary(chat_id.split(':', 1)[1]))
+            actual = field(summary, 'group_name', 'groupName')
+            if actual:
+                name = actual
+        except Exception:
+            log.info('그룹 이름 조회 실패: 기존 이름 유지')
+        async with db_connect() as db:
+            await db.execute('INSERT INTO bot_metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', (key, json.dumps({'name': name, 'checked_at': time.time()}, ensure_ascii=False)))
+            await db.commit()
+        return name or fallback
+    except Exception:
+        log.exception('그룹 이름 캐시 처리 실패')
+        return cached.get('name') or fallback
+
+
+# admin_actions
+"""Transactional web moderation, with durable audit records."""
+
+async def cancel_latest_warning(db, chat_id, target_id, issuer_id, cancelled_at):
+    """Atomically cancel one active warning; shared by LINE and dashboard."""
+    return await (await db.execute(
+        """UPDATE moderation_warnings SET active=FALSE,cancelled_by=?,cancelled_at=?
+           WHERE id=(SELECT id FROM moderation_warnings WHERE chat_id=? AND target_id=?
+                     AND active=TRUE ORDER BY id DESC LIMIT 1 FOR UPDATE)
+             AND active=TRUE RETURNING id""",
+        (issuer_id, cancelled_at, chat_id, target_id),
+    )).fetchone()
+
+
+async def moderate(user_id, action, reason):
+    reason=reason.strip()
+    if action not in ('warn','cancel') or not reason or len(reason)>500:
+        raise HTTPException(422,'작업 및 사유를 확인해 주세요.')
+    now=datetime.now(timezone.utc).isoformat()
+    async with db_connect() as db:
+        async with db.conn.transaction():
+            room=await db.conn.fetchval("SELECT value FROM bot_metadata WHERE key='main_stats_room'")
+            if not room: raise HTTPException(409,'본방 미설정')
+            if not await db.conn.fetchval('SELECT 1 FROM users WHERE user_id=$1',user_id):
+                raise HTTPException(404,'사용자 없음')
+            if action=='warn':
+                wid=await db.conn.fetchval('INSERT INTO moderation_warnings(chat_id,target_id,issuer_id,created_at) VALUES($1,$2,$3,$4) RETURNING id',room,user_id,'web-admin',now)
+            else:
+                row=await cancel_latest_warning(db,room,user_id,'web-admin',now)
+                wid=row['id'] if row else None
+                if wid is None: raise HTTPException(409,'취소할 경고 없음')
+            await db.conn.execute('INSERT INTO admin_audit(action,target_id,reason,created_at,warning_id) VALUES($1,$2,$3,$4,$5)',action,user_id,reason,now,wid)
+    return {'ok':True,'warning_id':wid}

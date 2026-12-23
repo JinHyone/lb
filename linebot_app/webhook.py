@@ -6,7 +6,7 @@ from linebot.v3.webhook import WebhookParser
 from linebot.v3.webhooks import MessageEvent
 from .config import settings
 from .line_utils import field, source_identity
-from .group_names import group_name_for
+from .services import group_name_for
 from .membership_handler import handle_membership
 from .message_handler import handle_message
 

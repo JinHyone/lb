@@ -311,7 +311,7 @@ async def initialize_database() -> dict[str, str]:
                 row["key"]: row["value"]
                 for row in activity_settings
             }
-    except Exception:
+    except BaseException:
         await db_pool.close()
         db_pool = None
         raise

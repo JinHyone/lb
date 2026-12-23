@@ -1,9 +1,9 @@
 """Read-only authenticated dashboard routes."""
-from .security import token_matches
+from .permissions import token_matches
 from fastapi import APIRouter, Request, HTTPException
 from .config import settings
 from .database import db_connect
-from .user_search import search_users
+from .services import search_users
 from .reports import meta, rows
 router = APIRouter(prefix='/api/dashboard')
 
@@ -53,7 +53,7 @@ async def levels(request: Request):
     return {'levels':[dict(r,level=progress(r['total_count'])[0]) for r in data]}
 
 from pydantic import BaseModel, Field
-from .admin_actions import moderate
+from .services import moderate
 
 class ModerationRequest(BaseModel):
     user_id: str = Field(min_length=1,max_length=128)

@@ -37,24 +37,22 @@ from linebot_app.webhook import router as webhook_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    await init_db()
+    from contextlib import AsyncExitStack
+    from linebot_app.monitoring import ErrorAlerts, send_server_alert
 
-    client, app.state.line_api, app.state.line_blob_api = create_line_clients(CHANNEL_ACCESS_TOKEN)
-
-    from linebot_app.error_alerts import ErrorAlerts, send_server_alert
-    app.state.error_alerts = ErrorAlerts()
-    app.state.notify_error = lambda: app.state.error_alerts.notify(lambda: send_server_alert(app.state.line_api))
-    task = start_cleanup_task(app.state.notify_error)
-    weekly_task = asyncio.create_task(reports.weekly_loop(app.state.line_api))
-
-    try:
+    async with AsyncExitStack() as stack:
+        stack.push_async_callback(database.close_pool)
+        await init_db()
+        client, app.state.line_api, app.state.line_blob_api = create_line_clients(CHANNEL_ACCESS_TOKEN)
+        stack.push_async_callback(close_line_client, client)
+        app.state.error_alerts = ErrorAlerts()
+        stack.push_async_callback(app.state.error_alerts.close)
+        app.state.notify_error = lambda: app.state.error_alerts.notify(lambda: send_server_alert(app.state.line_api))
+        task = start_cleanup_task(app.state.notify_error)
+        stack.push_async_callback(stop_task, task)
+        weekly_task = asyncio.create_task(reports.weekly_loop(app.state.line_api))
+        stack.push_async_callback(stop_task, weekly_task)
         yield
-    finally:
-        await stop_task(weekly_task)
-        await stop_task(task)
-        await app.state.error_alerts.close()
-        await close_line_client(client)
-        await database.close_pool()
 
 
 

@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from linebot.v3.messaging import TextMessage, ReplyMessageRequest, PushMessageRequest
 from .config import settings
 from .database import db_connect
-from .group_names import group_name_for
+from .services import group_name_for
 from .line_utils import field, source_identity, event_occurred_at
 from .services import record_membership_event
 from .message_handler import display_name_for
