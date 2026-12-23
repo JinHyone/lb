@@ -1,5 +1,5 @@
 """Read-only authenticated dashboard routes."""
-import hmac
+from .security import token_matches
 from fastapi import APIRouter, Request, HTTPException
 from .config import settings
 from .database import db_connect
@@ -10,7 +10,7 @@ router = APIRouter(prefix='/api/dashboard')
 def authorize(request):
     expected=settings.admin_api_token
     supplied=request.headers.get('X-Admin-Token','')
-    if not expected or not supplied or not hmac.compare_digest(expected,supplied):
+    if not token_matches(expected, supplied):
         raise HTTPException(403,'관리자 인증에 실패했습니다.')
 
 @router.get('/users')
@@ -35,3 +35,47 @@ async def configuration(request: Request):
     authorize(request)
     async with db_connect() as db:
         return {'main_room_configured':bool(await meta(db,'main_stats_room')),'admin_room_configured':bool(await meta(db,'admin_report_room')),'weekly_enabled':await meta(db,'weekly_enabled')=='true'}
+
+@router.get('/progression')
+async def progression(request: Request, user_id: str):
+    authorize(request)
+    from .personal import snapshot
+    data=await snapshot(user_id)
+    if data is None: raise HTTPException(409,'본방 미설정')
+    return {k:v for k,v in data.items() if k not in {'leaders','name','threshold'}}
+
+@router.get('/levels')
+async def levels(request: Request):
+    authorize(request)
+    from .personal import progress
+    async with db_connect() as db:
+        data=await rows(db,"SELECT COALESCE(u.display_name,'이름 미확인') name,s.total_count,RANK() OVER(ORDER BY s.total_count DESC) rank FROM user_message_stats s LEFT JOIN users u USING(user_id) WHERE s.total_count>0 ORDER BY s.total_count DESC,s.user_id LIMIT 50")
+    return {'levels':[dict(r,level=progress(r['total_count'])[0]) for r in data]}
+
+from pydantic import BaseModel, Field
+from .admin_actions import moderate
+
+class ModerationRequest(BaseModel):
+    user_id: str = Field(min_length=1,max_length=128)
+    action: str
+    reason: str = Field(min_length=1,max_length=500)
+
+@router.post('/moderation')
+async def moderation(request: Request, body: ModerationRequest):
+    authorize(request)
+    return await moderate(body.user_id,body.action,body.reason)
+
+@router.get('/audit')
+async def audit(request: Request):
+    authorize(request)
+    async with db_connect() as db:
+        result=await rows(db,'SELECT a.action,a.reason,a.created_at,a.warning_id,COALESCE(u.display_name,a.target_id) name FROM admin_audit a LEFT JOIN users u ON u.user_id=a.target_id ORDER BY a.id DESC LIMIT 50')
+    return {'entries':[dict(r) for r in result]}
+
+@router.get('/system')
+async def system_status(request: Request):
+    authorize(request)
+    from .monitoring import snapshot
+    async with db_connect() as db:
+        versions = await rows(db, 'SELECT version, applied_at FROM schema_migrations ORDER BY version')
+    return dict(snapshot(), migrations=[dict(v) for v in versions])

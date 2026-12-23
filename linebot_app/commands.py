@@ -78,7 +78,8 @@ class ParsedCommand:
 def parse_command(text: str) -> ParsedCommand:
     """Normalize a message into a command using the slash command prefix."""
     text = normalize_command(text)
-    command = COMMAND_ALIASES.get(text.casefold())
+    from .personal import COMMANDS
+    command = "personal" if text in COMMANDS else COMMAND_ALIASES.get(text.casefold())
     if re.fullmatch(r"/도움말(?:\s+.+)?", text): command = "help"
     if re.fullmatch(r"/설정(?:\s+.+)?", text): command = "settings_overview"
 

@@ -4,6 +4,7 @@ import time
 import logging
 from .database import db_connect
 from .line_utils import field
+from .retry import retry_read
 
 log = logging.getLogger(__name__)
 REFRESH_SECONDS = 3600
@@ -23,7 +24,7 @@ async def group_name_for(chat_id, api, *, force=False, fallback=None):
             return cached.get('name') or fallback
         name = cached.get('name')
         try:
-            summary = await api.get_group_summary(chat_id.split(':', 1)[1])
+            summary = await retry_read(lambda: api.get_group_summary(chat_id.split(':', 1)[1]))
             actual = field(summary, 'group_name', 'groupName')
             if actual:
                 name = actual

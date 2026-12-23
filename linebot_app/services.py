@@ -51,6 +51,14 @@ async def record_event(
                 if cur.rowcount == 0:
                     await db.rollback()
                     return None
+            if line_message_id:
+                claim = await db.execute(
+                    "INSERT INTO processed_message_ids(message_id) VALUES(?) ON CONFLICT DO NOTHING RETURNING message_id",
+                    (str(line_message_id),),
+                )
+                if not await claim.fetchone():
+                    await db.rollback()
+                    return None
             is_new = False
             if user_id:
                 cur = await db.execute("SELECT 1 FROM users WHERE user_id=?", (user_id,))
@@ -132,7 +140,7 @@ async def record_event(
                     )
             await db.commit()
             return {"is_new_user": is_new, "created_at": now}
-        except Exception:
+        except BaseException:
             await db.rollback()
             raise
 
@@ -379,6 +387,6 @@ async def cleanup_old_data():
         # Keep aggregate user counts, but delete detailed message history after retention.
         await db.execute("DELETE FROM messages WHERE created_at < ?", (cutoff,))
         await db.execute("DELETE FROM mentions WHERE created_at < ? AND status IN ('delivered','unresolved')", (cutoff,))
-        await db.execute("DELETE FROM processed_events WHERE processed_at < ?", (cutoff,))
+        # Keep identifiers permanently: deleting them allows old webhook replays to inflate XP.
         await db.commit()
 

@@ -1,6 +1,9 @@
 """Permission-aware command reference. Hidden commands are intentionally omitted."""
 
+from .personal import COMMANDS
+
 SECTIONS = {
+    "개인": [("personal", f"{cmd} — {desc}") for cmd,desc in COMMANDS.items()],
     '통계': [('stats me','/통계 나 — 내 채팅 통계'), ('stats','/통계 — 본방 누적 통계'), ('stats user','/통계 @사용자 — 개인 통계'), ('stats day','/통계 -7 — 7일 전 통계 (최대 365일)'), ('stats all','/통계 전체 — 전체 통계'), ('stats group','/통계 대화방 — 대화방별 통계')],
     '분석': [('user_search','/검색 닉네임 — 현재·과거 닉네임 검색 (번호 선택 5분)'), ('user_report','/유저 @사용자 또는 /유저 번호 — 사용자 정보'), ('nickname_report','/닉변 @사용자 또는 /닉변 번호 — 전체 방의 닉네임 변경 15건'), ('weekly_report','/분석 — 이번 주 활동 분석'), ('weekly_report','/분석 지난주 — 지난주 활동'), ('weekly_report','/분석 이번주 — 이번 주 활동'), ('weekly_report','/분석 한달 — 최근 30일'), ('activity_report','/분석 시간대 — 최근 7일'), ('activity_report','/분석 시간대 30 — 기간 지정 (1~90일)')],
     '관리': [('warnings','/경고 @사용자 — 경고 부여'), ('warnings','/경고 취소 @사용자 — 경고 취소'), ('warnings','/경고 — 경고 현황'), ('warning_alerts','/경고주의 — 기준 도달 조회'), ('low_activity','/소통미달 · /소통미달 -1 — 오늘·어제 미달'), ('activity_settings','/설정 소통 — 소통 기준 설정'), ('keyword_settings','/키워드 설정 안녕 3 — 반응 등록'), ('keyword_settings','/키워드 목록 · /키워드 삭제 안녕 · /키워드 취소'), ('membership','/입퇴장 — 본방 기록'), ('membership','/입퇴장 전체 — 전체 방 기록'), ('membership','/입퇴장 @사용자 — 사용자별 전체 방 기록')],
@@ -11,7 +14,7 @@ DELEGABLE = {'warnings','warning_alerts','low_activity','activity_settings','key
 
 def build_help(activity_standard: str, *, admin=False, granted=(), section='') -> str:
     def allowed(key):
-        return key == 'stats me' or admin or (key in DELEGABLE and key in granted)
+        return key in {'stats me','personal'} or admin or (key in DELEGABLE and key in granted)
     visible = {name: [line for key,line in entries if allowed(key)] for name,entries in SECTIONS.items()}
     visible = {name: lines for name,lines in visible.items() if lines}
     if section:

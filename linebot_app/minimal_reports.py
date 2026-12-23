@@ -2,6 +2,7 @@
 import io
 from PIL import Image, ImageDraw
 from .report_text import draw_text
+from .render_primitives import divider, progress_bar
 INK='#202124'; MUTED='#666B73'; BLUE='#3978CE'; GRID='#E8EAED'; SOFT='#F5F6F8'; GREEN='#16834B'; RED='#C43D45'
 
 def render_analysis(p):
@@ -10,7 +11,7 @@ def render_analysis(p):
     im=Image.new('RGB',(1000,height),'white'); d=ImageDraw.Draw(im)
     def text(x,y,s,size=25,color=INK,anchor='la',limit=None):
         draw_text(im,x,y,s,size,color,anchor,limit)
-    def rule(y): d.line((40,y,960,y),fill=GRID,width=2)
+    def rule(y): divider(im,y,GRID)
     def card(x,y,label,value,detail='',color=MUTED):
         d.rounded_rectangle((x,y,x+448,y+144),radius=18,fill=SOFT)
         text(x+22,y+13,label,24,MUTED); text(x+22,y+43,value,43,limit=404)

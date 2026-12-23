@@ -30,6 +30,7 @@ from linebot.v3.webhooks import MessageEvent
 load_dotenv()
 
 from linebot_app import database, reports
+from linebot_app.retry import retry_read
 from linebot_app.commands import parse_command, normalize_command, analysis_period
 from linebot_app.group_names import group_name_for
 from linebot_app.database import db_connect
@@ -276,11 +277,11 @@ async def display_name_for(
 
     try:
         if source_type == "group" and chat_raw_id:
-            profile = await api.get_group_member_profile(chat_raw_id, user_id)
+            profile = await retry_read(lambda: api.get_group_member_profile(chat_raw_id, user_id))
         elif source_type == "room" and chat_raw_id:
-            profile = await api.get_room_member_profile(chat_raw_id, user_id)
+            profile = await retry_read(lambda: api.get_room_member_profile(chat_raw_id, user_id))
         else:
-            profile = await api.get_profile(user_id)
+            profile = await retry_read(lambda: api.get_profile(user_id))
         name = field(profile, "display_name", "displayName")
         if name:
             async with db_connect() as db:
@@ -300,7 +301,10 @@ async def lifespan(app: FastAPI):
 
     client, app.state.line_api, app.state.line_blob_api = create_line_clients(CHANNEL_ACCESS_TOKEN)
 
-    task = start_cleanup_task()
+    from linebot_app.error_alerts import ErrorAlerts, send_server_alert
+    app.state.error_alerts = ErrorAlerts()
+    app.state.notify_error = lambda: app.state.error_alerts.notify(lambda: send_server_alert(app.state.line_api))
+    task = start_cleanup_task(app.state.notify_error)
     weekly_task = asyncio.create_task(reports.weekly_loop(app.state.line_api))
 
     try:
@@ -308,12 +312,30 @@ async def lifespan(app: FastAPI):
     finally:
         await stop_task(weekly_task)
         await stop_task(task)
+        await app.state.error_alerts.close()
         await close_line_client(client)
         await database.close_pool()
 
 
 
 app = FastAPI(title="LINE 커뮤니티 봇", version="2.1.0", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def operational_metrics(request: Request, call_next):
+    from linebot_app.monitoring import record_request
+    start = time.monotonic()
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        if request.url.path.startswith("/api/dashboard/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+    finally:
+        record_request(status, time.monotonic() - start)
+        if status >= 500 and hasattr(request.app.state, "notify_error"):
+            request.app.state.notify_error()
 
 
 DASHBOARD_DIR = Path(__file__).resolve().parent / "linebot_app" / "web"
@@ -333,16 +355,13 @@ async def health():
     return {"status": "ok", "service": "line-community-bot"}
 
 
-from linebot_app.dashboard import router as dashboard_router
+from linebot_app.dashboard import router as dashboard_router, authorize
 app.include_router(dashboard_router)
 
 @app.get("/api/dashboard/summary")
 async def dashboard_summary(request: Request):
     """Return operational metrics only to a caller with the dashboard admin token."""
-    expected = settings.admin_api_token
-    supplied = request.headers.get("X-Admin-Token", "")
-    if not expected or not supplied or not __import__("hmac").compare_digest(expected, supplied):
-        raise HTTPException(status_code=403, detail="관리자 인증에 실패했습니다.")
+    authorize(request)
 
     current = await statistics()
     async with db_connect() as db:
@@ -364,11 +383,7 @@ async def dashboard_summary(request: Request):
 
 @app.get("/api/dashboard/activity")
 async def dashboard_activity(request: Request):
-    import hmac
-    expected = settings.admin_api_token
-    supplied = request.headers.get("X-Admin-Token", "")
-    if not expected or not supplied or not hmac.compare_digest(expected, supplied):
-        raise HTTPException(status_code=403, detail="관리자 인증에 실패했습니다.")
+    authorize(request)
     from collections import Counter, defaultdict
     async with db_connect() as db:
         room = await reports.meta(db, "main_stats_room")
@@ -656,7 +671,14 @@ async def callback(request: Request):
             continue
 
         # 명령어 처리: 답장은 아래 공통 처리 구간에서 한 번에 전송한다.
-        if command == "settings_overview":
+        if command == "personal":
+            from linebot_app.personal_handler import personal_response
+            response_text, outgoing = await personal_response(stripped, user_id, minimum_messages_for_name(sender_display_name), sender_display_name)
+            if outgoing is not None:
+                await api.reply_message(ReplyMessageRequest(reply_token=event.reply_token, messages=[outgoing]))
+                continue
+            reply_parts.append(response_text)
+        elif command == "settings_overview":
             if not elevated_admin:
                 reply_parts.append("사용 권한이 없어요.")
             elif stripped not in {"/설정", "/설정 본방 확인", "/설정 주간보고 확인"}:
@@ -1415,10 +1437,7 @@ async def keyword_media(media_key: str):
 @app.post("/admin/cleanup")
 async def admin_cleanup(request: Request):
     """Manual retention cleanup; requires X-Admin-Token matching ADMIN_API_TOKEN."""
-    expected = settings.admin_api_token
-    supplied = request.headers.get("X-Admin-Token", "")
-    if not expected or not supplied or not __import__("hmac").compare_digest(expected, supplied):
-        raise HTTPException(status_code=403, detail="관리자 인증에 실패했습니다.")
+    authorize(request)
     await cleanup_old_data()
     return {"status": "ok", "retention_days": RETENTION_DAYS}
 

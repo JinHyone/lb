@@ -6,6 +6,9 @@ from .config import settings
 NAVY='#172B40'; GRAY='#64748B'; GREEN='#15803D'; BG='#F1F5F9'
 from .report_text import draw_text
 def render(p):
+    if p['kind']=='personal':
+        from .personal_render import render_personal
+        return render_personal(*p['args'])
     if p['kind'] in ('weekly','activity'):
         from .minimal_reports import render_analysis
         return render_analysis(p)
@@ -97,6 +100,9 @@ async def message(p):
         url=f'{base}/report-images/{token}'; return ImageMessage(original_content_url=url,preview_image_url=url)
     except Exception:
         logging.getLogger(__name__).exception('Report image failed')
+        if p['kind']=='personal':
+            from .personal import lines
+            return TextMessage(text="\n".join(lines(*p['args']))[:4500])
         from . import flex_reports as f
         bubble=getattr(f,p['kind'])(*p['args']); lines=[]
         def walk(node):
