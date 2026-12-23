@@ -47,10 +47,11 @@ def normalize_command(text: str) -> str:
         key, *arg = tail[0].split(maxsplit=1)
         if key in SETTINGS_ALIASES:
             head, tail = SETTINGS_ALIASES[key], arg
+            if arg and arg[0].strip() in {"확인", "조회", "상태"}: arg = ["확인"]; tail = arg
             if arg == ["확인"] and key in {"소통", "환영", "역할", "권한"}: tail = []
             if arg == ["확인"] and key in {"본방", "주간보고"}: return "/설정 " + key + " 확인"
     # Preserve free-form welcome text, nicknames and keyword arguments.
-    if head in {"/분석", "/주간보고", "/관리자방설정", "/본방설정", "/도움말"}:
+    if head in {"/분석", "/주간보고", "/관리자방설정", "/본방설정", "/도움말", "/통계", "/stats", "/소통미달"}:
         tail = [" ".join(tail[0].split())] if tail else []
     if head == "/분석" and tail:
         tail[0] = {"이번 주":"이번주", "지난 주":"지난주", "한 달":"한달"}.get(tail[0],tail[0])

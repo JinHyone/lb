@@ -333,6 +333,9 @@ async def health():
     return {"status": "ok", "service": "line-community-bot"}
 
 
+from linebot_app.dashboard import router as dashboard_router
+app.include_router(dashboard_router)
+
 @app.get("/api/dashboard/summary")
 async def dashboard_summary(request: Request):
     """Return operational metrics only to a caller with the dashboard admin token."""
@@ -665,14 +668,17 @@ async def callback(request: Request):
                     enabled = await reports.meta(db, "weekly_enabled")
                 main_name = (await group_name_for(main, api) or "이름 미확인") if main else "미설정"
                 admin_name = (await group_name_for(admin, api) or "이름 미확인") if admin else "미설정"
-                reply_parts.append(f"봇 설정\n본방: {main_name}\n관리자방: {admin_name}\n자동 주간 보고: {'켜짐' if enabled == 'true' else '꺼짐'}\n\n상세 사용법: /도움말 설정")
+                if stripped == "/설정 본방 확인": reply_parts.append(f"본방: {main_name}")
+                elif stripped == "/설정 주간보고 확인": reply_parts.append(f"자동 주간 보고: {'켜짐' if enabled == 'true' else '꺼짐'}")
+                else: reply_parts.append(f"봇 설정\n본방: {main_name}\n관리자방: {admin_name}\n자동 주간 보고: {'켜짐' if enabled == 'true' else '꺼짐'}\n\n상세 사용법: /도움말 설정")
         elif command == "user_search":
-            from linebot_app.user_search import search_users
+            from linebot_app.user_search import search_users, remember_results
             if not elevated_admin: reply_parts.append("사용 권한이 없어요.")
             elif not stripped.partition(" ")[2]: reply_parts.append("사용법: /검색 닉네임")
             else:
                 found = await search_users(stripped.partition(" ")[2])
-                reply_parts.append("\n".join(["닉네임 검색", *[f"{i}. {r['display_name'] or '이름 미확인'}" for i,r in enumerate(found[:20],1)], *(["검색어를 더 구체적으로 입력해 주세요."] if len(found)>20 else [])]) if found else "검색 결과가 없어요.")
+                await remember_results(chat_id,user_id,found)
+                reply_parts.append("\n".join(["닉네임 검색 · 5분간 /유저 번호 또는 /닉변 번호", *[f"{i}. {r['display_name'] or '이름 미확인'} · {r['last_seen'][:10]}" for i,r in enumerate(found[:20],1)], *(["검색어를 더 구체적으로 입력해 주세요."] if len(found)>20 else [])]) if found else "검색 결과가 없어요.")
         elif command in {"user_report", "nickname_report", "activity_report", "weekly_report", "admin_report_room"}:
             payload = None
             if not elevated_admin:
@@ -690,11 +696,14 @@ async def callback(request: Request):
                         reply_parts.append("관리자방으로 설정했어요.")
                     else: reply_parts.append("사용법: /설정 관리자방 [해제]")
             elif command in {"user_report", "nickname_report"}:
-                if len(targets) != 1:
-                    reply_parts.append("사용법: /유저 @사용자 또는 /닉변 @사용자")
+                from linebot_app.user_search import selected_user
+                arg = stripped.partition(" ")[2]
+                selected = await selected_user(chat_id,user_id,int(arg)) if not targets and arg.isascii() and arg.isdigit() and len(arg)<=2 else None
+                if len(targets) != 1 and not selected:
+                    reply_parts.append("사용법: /유저 @사용자 또는 /유저 번호 (검색 후 5분 이내)" if command == "user_report" else "사용법: /닉변 @사용자 또는 /닉변 번호 (검색 후 5분 이내)")
                 else:
-                    target = targets[0]
-                    name = await display_name_for(source_type, raw_chat_id, target, api, force_refresh=True) or "이름 미확인"
+                    target = selected['user_id'] if selected else targets[0]
+                    name = (selected['display_name'] if selected else await display_name_for(source_type, raw_chat_id, target, api, force_refresh=True)) or "이름 미확인"
                     if command == "nickname_report":
                         payload = await reports.history(target,name)
                     else:
@@ -745,6 +754,10 @@ async def callback(request: Request):
             else:
                 await set_main_stats_room(chat_id)
                 reply_parts.append("본방으로 설정했어요.")
+        elif command is None and stripped.startswith("/"):
+            from linebot_app.help_text import usage_for
+            usage = usage_for(stripped,admin=elevated_admin,granted=command_permissions)
+            if usage: reply_parts.append(usage)
         elif command == "help":
             from linebot_app.help_text import build_help
             reply_parts.append(build_help(

@@ -8,6 +8,7 @@ from .stats_filter import is_countable_message
 from .line_utils import iso_now
 from .group_names import group_name_for
 from . import image_reports as images
+from .analysis_metrics import ranking_changes, activity_streak, retention
 TZ=ZoneInfo(settings.timezone)
 log=logging.getLogger(__name__)
 def today(): return datetime.now(TZ).date()
@@ -40,7 +41,7 @@ async def profile(chat,user,name,room_name="본방"):
     first=next((r['occurred_at'] for r in membership if r['event_type']=='joined'),None)
     last=max((t for _,t in data),default=None)
     metrics=[('오늘 채팅',f'{daily[-1][1]:,}개'),('기록된 채팅',f'{len(data):,}개'),('최근 7일',f'{sum(v for _,v in daily):,}개'),('하루 평균',f'{sum(v for _,v in daily)/7:.1f}개'),('마지막 활동',last.strftime('%m/%d %H:%M') if last else '기록 없음'),('경고 횟수',warnings[0]['n']),('본방 입장',sum(r['event_type']=='joined' for r in membership)),('본방 퇴장',sum(r['event_type']=='left' for r in membership)),('닉네임 변경',changes[0]['n']),('본방 최초 입장',datetime.fromisoformat(first).astimezone(TZ).strftime('%Y.%m.%d') if first else '기록 없음')]
-    return images.payload("profile",name,metrics,daily,room_name=room_name)
+    return images.payload("profile",name,metrics,daily,room_name=room_name, active_days=sum(v>0 for _,v in daily), streak=activity_streak((t.date() for _,t in data),end))
 async def history(user,name):
     async with db_connect() as db: data=await rows(db,'SELECT old_name,new_name,changed_at FROM nickname_history WHERE user_id=? ORDER BY id DESC LIMIT 15',user)
     return images.payload("history",name,[dict(r,changed_at=datetime.fromisoformat(r['changed_at']).astimezone(TZ).strftime('%Y.%m.%d %H:%M')) for r in data])
@@ -63,8 +64,13 @@ async def weekly(chat,name,period="last"):
         else: previous=await messages(db,chat,start-timedelta(days=span),start)
         membership=await rows(db,'SELECT event_type,COUNT(*) AS n FROM membership_events WHERE chat_id=? AND occurred_at>=? AND occurred_at<? GROUP BY event_type',chat,stamp(start),stamp(end))
         warnings=await rows(db,'SELECT COUNT(*) AS n FROM moderation_warnings WHERE chat_id=? AND created_at>=? AND created_at<?',chat,stamp(start),stamp(end))
+        # Cohort: first recorded joins in this period, with a completed observation window.
+        cohort=await rows(db,"SELECT user_id,MIN(occurred_at) AS joined FROM membership_events WHERE chat_id=? AND event_type='joined' GROUP BY user_id HAVING MIN(occurred_at)>=? AND MIN(occurred_at)<?",chat,stamp(start),stamp(end))
+        cohort_data=await messages(db,chat,start,end+timedelta(days=7))
+    retained,eligible=retention([(r['user_id'],datetime.fromisoformat(r['joined']).astimezone(TZ)) for r in cohort],[(r['user_id'],t) for r,t in cohort_data],datetime.now(TZ))
+    changes=ranking_changes(data,previous)
     counts=Counter(r['user_id'] for r,_ in data); names={r['user_id']:r['display_name'] or '이름 미확인' for r,_ in data}; events={r['event_type']:r['n'] for r in membership}
-    return images.payload("weekly",name,f'{start} ~ {end-timedelta(days=1)}',len(data),len(previous),len(counts),[((start+timedelta(days=i)).strftime('%m/%d'),sum(start+timedelta(days=i)<=t.date()<start+timedelta(days=min(i+step,span)) for _,t in data)) for step in [5 if span>7 else 1] for i in range(0,span,step)],[(names[u],n) for u,n in counts.most_common(3)],events.get('joined',0),events.get('left',0),warnings[0]['n'],previous_users=len({r['user_id'] for r,_ in previous}), concentration=sum(n for _,n in counts.most_common(max(1,(len(counts)+9)//10)))/max(1,len(data)), title={'last':'주간 활동 분석','current':'이번 주 활동 분석','month':'최근 30일 활동 분석'}[period])
+    return images.payload("weekly",name,f'{start} ~ {end-timedelta(days=1)}',len(data),len(previous),len(counts),[((start+timedelta(days=i)).strftime('%m/%d'),sum(start+timedelta(days=i)<=t.date()<start+timedelta(days=min(i+step,span)) for _,t in data)) for step in [5 if span>7 else 1] for i in range(0,span,step)],[(names[u],n) for u,n in counts.most_common(3)],events.get('joined',0),events.get('left',0),warnings[0]['n'],rank_changes=[changes[u] for u,_ in counts.most_common(3)], retention=(retained,eligible), previous_users=len({r['user_id'] for r,_ in previous}), concentration=sum(n for _,n in counts.most_common(max(1,(len(counts)+9)//10)))/max(1,len(data)), title={'last':'주간 활동 분석','current':'이번 주 활동 분석','month':'최근 30일 활동 분석'}[period])
 async def message(payload):
     return await images.message(payload)
 async def weekly_loop(api):

@@ -1,5 +1,6 @@
 """Compact PNG reports, with expiring unguessable URLs."""
-import asyncio, io, os, secrets, time, logging
+import asyncio, io, os, secrets, time, logging, json
+from functools import lru_cache
 from PIL import Image, ImageDraw, ImageFont
 from .config import settings
 NAVY='#172B40'; GRAY='#64748B'; GREEN='#15803D'; BG='#F1F5F9'
@@ -23,7 +24,7 @@ def render(p):
     if kind=='profile':
         name,m,days=a; header('사용자 종합 정보',name+' · 집계: '+p.get('room_name','본방'))
         for i,(k,v) in enumerate(m[:4]): metric(20+i*292,135,284,k,v)
-        card(20,250,650,480); txt(42,270,'최근 7일 활동',30); bars(40,340,610,340,days)
+        card(20,250,650,480); txt(42,270,'최근 7일 활동',30); txt(42,310,f'활동 {p.get("active_days",0)}일 · 연속 {p.get("streak",0)}일',20,GRAY); bars(40,340,610,340,days)
         card(684,250,496,480); txt(706,270,'관리 정보',30)
         for i,(k,v) in enumerate(m[4:]): txt(706,330+i*60,k,23,GRAY); txt(1158,330+i*60,v,24,NAVY,'ra',220)
     elif kind=='history':
@@ -50,9 +51,16 @@ def render(p):
         for i,(k,v) in enumerate([('전체 채팅',f'{total:,}개'),('이전 기간 대비',f'{(total-previous)/previous:+.1%}' if previous else '비교 없음'),('활동 인원',f'{users}명 ({users-p.get("previous_users",users):+d})')]): metric(20+i*390,135,380,k,v)
         card(20,250,650,350); txt(40,270,'기간별 활동량',30); bars(40,320,610,250,days)
         card(685,250,495,350); txt(705,270,'활동 TOP 3',30); txt(705,305,f'상위 10% 채팅 비중 {p.get("concentration",0):.0%}',19,GRAY)
-        for i,(n,v) in enumerate(top): txt(705,340+i*75,f'{i+1}. {n}',26,limit=300); txt(1155,340+i*75,f'{v:,}',26,NAVY,'ra')
+        for i,(n,v) in enumerate(top):
+            txt(705,340+i*75,f'{i+1}. {n}',26,limit=300); txt(1155,340+i*75,f'{v:,}',26,NAVY,'ra')
+            change=p.get('rank_changes',[None]*len(top))[i]; txt(705,372+i*75,'이전 기록 없음' if change is None else f'순위 변화 {change:+d}',19,GRAY)
+        retained,eligible=p.get('retention',(0,0)); txt(705,570,f'첫 기록 입장 후 7일 활동: {retained}/{eligible}명' if eligible else '7일 관찰 완료 가입자 없음',19,GRAY)
         for i,(k,v) in enumerate([('입장',joins),('퇴장',leaves),('경고',warnings)]): metric(20+i*390,620,380,k,f'{v}회')
     out=io.BytesIO(); im.save(out,format='PNG',optimize=True); return out.getvalue()
+@lru_cache(maxsize=16)
+def cached_render(serialized):
+    return render(json.loads(serialized))
+
 def payload(kind,*args,**kw): return dict(kind=kind,args=args,**kw)
 async def message(p):
     from .database import db_connect
@@ -60,7 +68,7 @@ async def message(p):
     base=settings.public_base_url or os.getenv('RENDER_EXTERNAL_URL','').rstrip('/')
     try:
         if not base.startswith('https://'): raise ValueError('HTTPS PUBLIC_BASE_URL required')
-        data=await asyncio.to_thread(render,p); token=secrets.token_urlsafe(32)
+        data=await asyncio.to_thread(cached_render,json.dumps(p,ensure_ascii=False,sort_keys=True)); token=secrets.token_urlsafe(32)
         async with db_connect() as db:
             await db.execute('DELETE FROM report_images WHERE expires_at<=?',(int(time.time()),))
             await db.execute('INSERT INTO report_images(token,image_data,expires_at) VALUES(?,?,?)',(token,data,int(time.time())+86400))
