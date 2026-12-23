@@ -3,12 +3,12 @@ import asyncio, io, os, secrets, time, logging
 from PIL import Image, ImageDraw, ImageFont
 from .config import settings
 NAVY='#172B40'; GRAY='#64748B'; GREEN='#15803D'; BG='#F1F5F9'
-FONT=os.getenv('REPORT_FONT_PATH','/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc')
+from .report_fonts import font
 def render(p):
     kind=p['kind']; a=p['args']; h=760 if kind!='history' else max(300,160+len(a[1])*76)
     im=Image.new('RGB',(1200,h),BG); d=ImageDraw.Draw(im)
     def txt(x,y,s,size=25,color=NAVY,anchor='la',limit=None):
-        f=ImageFont.truetype(FONT,size); s=str(s).replace('\n',' ')
+        f=font(size, bold=size>=30); s=str(s).replace('\n',' ')
         if limit:
             while len(s)>1 and d.textlength(s,font=f)>limit: s=s[:-2]+'…'
         d.text((x,y),s,font=f,fill=color,anchor=anchor)

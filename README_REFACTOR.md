@@ -81,3 +81,9 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 관리자 전용 `/관리자방설정` (수신할 그룹에서 실행), `확인`, `해제`; `/분석 설정 켜기`로 월요일 자동 발송 활성화. 본방 데이터만 관리자방으로 발송. `/분석 이번주`는 월요일부터 오늘, `/분석 한달`은 오늘 포함 최근 30일(5일 단위 그래프). 수동 조회는 요청한 방에 응답하므로 관리자방에서 사용 권장. 기존 권한 판별 정책 유지. 이미지 URL은 24시간 유효한 비밀 링크이며 링크를 아는 사람은 접근 가능. DB에 저장하며 다음 이미지 생성 시 만료 데이터 삭제. Render Docker 배포는 포함된 Dockerfile 사용; 기존 Python 런타임은 Noto Sans CJK 설치 및 REPORT_FONT_PATH 지정 필요. PUBLIC_BASE_URL 또는 RENDER_EXTERNAL_URL은 공개 HTTPS 주소. 이미지 생성 실패 시 텍스트 대체. 기존 메시지 보존 기간 적용.
 
 `/분석` 또는 `/분석 지난주`는 지난주 분석입니다. 기존 `/주간보고`는 호환용으로 유지합니다. 기간 및 시간대 분석은 `/분석` 명령어로 통일하며 기존 통계 분석 별칭은 제거했습니다.
+
+### 보고서 한글 폰트
+Render Python Build Command: `pip install -r requirements.txt && python install_report_fonts.py`
+Pretendard 1.3.9 Regular/Bold를 빌드 시 설치합니다. Docker에서도 동일합니다.
+기존 REPORT_FONT_PATH가 설정되어 있다면 삭제하여 기본 Pretendard를 사용하세요.
+REPORT_FONT_BOLD_PATH는 선택적 굵은 글꼴 경로입니다. 시스템 Noto Sans CJK는 대체 글꼴입니다.
