@@ -182,3 +182,30 @@ class ResponseTests(unittest.IsolatedAsyncioTestCase):
         for node in tree.body:
             if isinstance(node, ast.AsyncFunctionDef) and node.name != 'send_response':
                 self.assertFalse(any(isinstance(n, ast.Attribute) and n.attr == 'reply_message' for n in ast.walk(node)), node.name)
+
+class MainRoomLowActivityTests(unittest.IsolatedAsyncioTestCase):
+    async def test_main_room_scope(self):
+        from contextlib import asynccontextmanager
+        @asynccontextmanager
+        async def db_connect():
+            yield object()
+        for main in ('group:MAIN', 'room:MAIN', None):
+            with self.subTest(main=main):
+                lookup = AsyncMock(return_value=('2026-12-24', [{'user_id':'U1','day_count':2}]))
+                profile = AsyncMock(return_value='테스트')
+                fn = isolated('message_handler.py', '_command_low_activity', db_connect=db_connect,
+                    reports=NS(meta=AsyncMock(return_value=main)), low_activity_users=lookup,
+                    display_name_for=profile, classify_user_group=lambda name:('남성',10),
+                    MALE_GROUP_EMOJIS=['M'], FEMALE_GROUP_EMOJIS=['F'],
+                    MALE_DAILY_MIN_MESSAGES=10, FEMALE_DAILY_MIN_MESSAGES=5)
+                ctx=NS(api=object(), chat_id='group:ADMIN', parsed=NS(low_activity_offset=1), reply_parts=[], claim=None)
+                await fn(ctx)
+                if main:
+                    lookup.assert_awaited_once_with(main,1)
+                    profile.assert_awaited_once_with(main.split(':')[0], 'MAIN', 'U1', ctx.api)
+                    self.assertIn('본방',ctx.reply_parts[0])
+                    self.assertIn('2개 / 10개',ctx.reply_parts[0])
+                else:
+                    lookup.assert_not_awaited()
+                    profile.assert_not_awaited()
+                    self.assertIn('/설정 본방',ctx.reply_parts[0])

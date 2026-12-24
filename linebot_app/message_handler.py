@@ -1120,19 +1120,20 @@ async def _command_keyword_settings(context: CommandContext) -> CommandResult:
 
 async def _command_low_activity(context: CommandContext) -> CommandResult:
     api = context.api
-    source = context.source
-    source_type = context.source_type
-    raw_chat_id = context.raw_chat_id
-    chat_id = context.chat_id
     low_activity_offset = context.parsed.low_activity_offset
     reply_parts = context.reply_parts
     claim = context.claim
     if low_activity_offset > 365:
         reply_parts.append("❌ 최대 365일 전까지 조회할 수 있어요.\n예: /소통미달 -7")
     else:
-        selected_date, rows = await low_activity_users(chat_id, low_activity_offset)
-        raw_chat_id = field(source, "group_id", "groupId", "room_id", "roomId")
-        title = f"📉 {selected_date} 소통량 미달 사용자"
+        async with db_connect() as db:
+            main = await reports.meta(db, "main_stats_room")
+        if not main:
+            reply_parts.append("본방을 먼저 설정해 주세요. (/설정 본방)")
+            return CommandResult(claim=claim)
+        source_type, _, raw_chat_id = main.partition(":")
+        selected_date, rows = await low_activity_users(main, low_activity_offset)
+        title = f"📉 {selected_date} 본방 소통량 미달 사용자"
         lines = [
             title, "━━━━━━━━━━━━━━",
             f"기준: {', '.join(MALE_GROUP_EMOJIS)} 남성 {MALE_DAILY_MIN_MESSAGES:,}개 / {', '.join(FEMALE_GROUP_EMOJIS)} 여성 {FEMALE_DAILY_MIN_MESSAGES:,}개 미만", ""

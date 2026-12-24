@@ -220,3 +220,6 @@ Automatic usage hints now require an exact visible command head; numeric slash c
 - send_response centralizes message-event replies, text joining/truncation, five-message limit, and mention delivery acknowledgement. Keyword setup and reactions use the same boundary.
 - Existing report generation failure logging and report send error suppression retained; personal and keyword send errors propagate as before. Membership greetings and scheduled push messages remain separate.
 - Existing numeric command help fix and permission policies unchanged. 65 unit tests passed; live LINE/PostgreSQL not verified.
+
+### 본방 소통미달
+- `/소통미달` 및 날짜 인수 조회는 호출 방 대신 설정된 본방의 전체 메시지와 기존 참여자 기준을 사용한다. 본방 미설정 시 설정 안내를 반환한다. 닉네임 조회도 본방 기준으로 수행한다.
