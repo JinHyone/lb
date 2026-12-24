@@ -150,7 +150,7 @@ async def user_edits(request: Request,user_id: str):
 async def fun_dashboard(request: Request, kind: str='keywords', user_id: str=''):
     authorize(request)
     from .fun_reports import report
-    commands={'keywords':'/키워드분석 7','mvp':'/주인공','growth':'/성장'}
+    commands={'keywords':'/키워드분석 7','growth':'/성장'}
     if kind not in commands or (kind=='growth' and not user_id): raise HTTPException(422,'조회 대상 확인')
     return await report(commands[kind],user_id,'성장 기록',request.app.state.line_api)
 

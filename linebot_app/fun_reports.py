@@ -9,8 +9,10 @@ def db_connect():
     return connect()
 from .personal import progress
 
-PATTERN = re.compile(r'/성장(?: (?:[1-9][0-9]{0,2}|전체))?|/주인공(?: (?:어제|순위|나))?|/키워드분석(?: (?:어제|7|30))?')
+PATTERN = re.compile(r'/성장(?: (?:[1-9][0-9]{0,2}|전체))?|/키워드분석(?: (?:어제|7|30))?')
 STOP=set('그냥 진짜 너무 정말 근데 그리고 그래서 아니 이거 저거 그거 하는 있는 없는 오늘 내일 어제 제가 저는 우리 너희 모두 지금 여기 저기 안녕 http https www com 뭐해 뭐야 어떻게 감사합니다 안녕하세요 그러니까 그렇구나 맞아 맞아요 네네 일단 약간 뭔가 정도 생각 사람 경우 사실 이번 다음 때문 관련 대한 통해 같이 다시 계속 완전 역시'.split())
+# Conversational fillers, pronouns, demonstratives and common reactions.
+STOP.update("""나도 내가 나는 나를 나랑 나한테 나에게 나만 나부터 너도 네가 니가 너가 너는 너를 너랑 너한테 너에게 너만 저도 저희 저희는 저희가 우리도 우리가 우리는 우리들 너희들 다들 다같이 각자 서로 누구 누가 누구도 누구나 아무나 아무도 아무것 아무거나 아무튼 어쨌든 하여튼 어차피 그래 그럼 그러면 그렇지 그렇네 그렇다 그런 그런거 그렇게 그랬어 그랬구나 이렇다 이런 이런거 이렇게 저런 저렇게 어떤 어느 무슨 뭐가 뭐를 뭐든 뭐라도 뭔데 뭘까 뭘로 뭔지 뭔가 이제 이제는 이미 아직 아직도 방금 아까 나중에 먼저 바로 그냥 좀더 조금 조금씩 많이 거의 항상 가끔 자꾸 또다시 한번 한참 잠깐 잠시 결국 대충 혹시 만약 아마 아마도 물론 특히 오히려 별로 딱히 차라리 도대체 대체 아무리 정말로 진짜로 너무나 엄청 엄청나게 되게 상당히 굉장히 제일 가장 더더욱 어어 응응 아니야 아니에요 아냐 아님 아닌데 맞네 맞지 맞음 맞습니다 알겠어 알았어 몰라 모르겠어 모르겠다 알아 알지 알겠네 괜찮아 괜찮네 좋아 좋네 좋겠다 싫어 됐어 됐다 된다 되네 되지 있어 없어 있음 없음 있네 없네 있는데 없는데 한다 했다 하고 하면 해서 하네 하지 하자 해요 해줘 해봐 해도 하는거 한거 할거 될거 그런듯 그런가 그런지 그런건 이런건 저런건 그니까 그러게 그러네 그러지 그러고 그러다 그러던 그치 그쵸 그죠 글쎄 뭐지 뭐임 왜요 왜냐면 어쩌면 어쩌라고 어떡해 어때 어떠냐 어쩌지 등등 기타 이상 이하 이외 만큼 대로 정도 것들 거기 이것 저것 그것 여기서 거기서 저기서 이쪽 저쪽 그쪽 이분 저분 그분 이게 그게 저게 이건 그건 저건 이걸 그걸 저걸 이거는 그거는 저거는 ㅋㅋㅋ ㅎㅎㅎ lol lmao yeah yep nope okay ok thanks thank hello hi btw the and you your this that just really very also then now there here what why how are was were have has had with from for not but can will would could should""".split())
 from functools import lru_cache
 import math
 import unicodedata
@@ -50,7 +52,7 @@ def keyword_tokens(text, dictionary=()):
 def _fallback_tokens(text):
     words=[]
     for w in re.findall(r'[가-힣]{2,}|[A-Za-z]{2,}',text):
-        if w in STOP: continue
+        if w.lower() in STOP: continue
         # Conservative fallback: remove at most one suffix, retaining two syllables.
         m=_SUFFIX.search(w)
         if m and m.start()>=2: w=w[:m.start()]
@@ -63,7 +65,7 @@ def _clean(text):
     return re.sub(r'https?://\S+|www\.\S+|\S+@\S+|@\S+|\d[\d\s-]{5,}|[ㄱ-ㅎㅏ-ㅣ]+', ' ',text)
 
 def keyword_terms(text, excluded=(), dictionary=()):
-    blocked=STOP | set(excluded)
+    blocked=STOP | {unicodedata.normalize("NFKC", w).strip().lower() for w in excluded}
     words=keyword_tokens(text,dictionary) if dictionary else keyword_tokens(text)
     words += [w for w in dictionary if re.search(r"(?<![가-힣A-Za-z])"+re.escape(w),text,re.I)]
     return {w.lower() for w in words if 2<=len(w)<=80 and not any(part in blocked for part in w.lower().split())}
@@ -115,41 +117,9 @@ async def keyword_report(room,start,end):
     from .keyword_index import query_report
     return await query_report(room,start,end)
 
-async def finalize_mvp(today=None):
-    """Freeze completed days atomically; restart-safe, including missed days."""
-    today = today or datetime.now(ZoneInfo(settings.timezone)).date()
-    async with db_connect() as db:
-        async with db.conn.transaction():
-            await db.conn.execute("SELECT pg_advisory_xact_lock(724901)")
-            await db.conn.execute("""WITH new_days AS (
-                INSERT INTO daily_mvp_days(activity_date)
-                SELECT DISTINCT activity_date FROM daily_user_message_stats WHERE activity_date < $1
-                ON CONFLICT DO NOTHING RETURNING activity_date
-            ), ranked AS (
-                SELECT s.activity_date,s.user_id,s.message_count,
-                RANK() OVER(PARTITION BY s.activity_date ORDER BY s.message_count DESC) AS rank
-                FROM daily_user_message_stats s JOIN new_days d USING(activity_date)
-                WHERE s.message_count>0
-            ) INSERT INTO daily_mvp_results(activity_date,user_id,message_count,rank)
-            SELECT activity_date,user_id,message_count,rank FROM ranked WHERE rank<=3""", today)
-
-async def mvp_loop():
-    import asyncio, logging
-    while True:
-        try:
-            await finalize_mvp()
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logging.getLogger(__name__).exception('주인공 기록 저장 실패')
-        await asyncio.sleep(30)
-
 async def report(command,uid,name,api):
-    from .services import verified_members
     head,*args=command.split(); arg=args[0] if args else ''
     today=datetime.now(ZoneInfo(settings.timezone)).date()
-    if head=='/주인공' and arg:
-        await finalize_mvp(today)
     async with db_connect() as db:
         room=await (await db.execute("SELECT value FROM bot_metadata WHERE key='main_stats_room'")).fetchone()
         if not room: return None
@@ -180,23 +150,12 @@ async def report(command,uid,name,api):
             eta=f'약 {math.ceil((required(level)-remainder)/avg)}일' if avg else '예측 불가'
 
             return dict(title='성장 그래프',subtitle=f'{name} · {start} ~ {today}',summary=[['현재 레벨',f'Lv. {progress(current)[0]}'],['현재 경험치',f'{current:,} EXP'],['기간 유효 채팅',f'{sum(n for d,n in days.items() if d>=start):,}개']],points=points,note='다음 레벨: '+eta+' · 최근 7일 평균 기준')
-        if arg in ('순위','나'):
-            rows=await (await db.execute('''SELECT ranked.user_id,COALESCE(u.display_name,'이름 미확인'),COUNT(*) n FROM daily_mvp_results ranked LEFT JOIN users u USING(user_id) WHERE rank=1 AND activity_date<? GROUP BY ranked.user_id,u.display_name ORDER BY n DESC,ranked.user_id''',(today,))).fetchall()
-            items=[[r[1],int(r[2])] for r in rows if arg!='나' or r[0]==uid][:10]
-            return dict(title='주인공 선정 기록',subtitle=name if arg=='나' else '역대 순위',items=items,summary=[],note='공동 1위 포함')
     if head=='/키워드분석':
         end=today if arg!='어제' else today-timedelta(days=1)
         start=end-timedelta(days=int(arg)-1 if arg.isdigit() else 0)
         result=await keyword_report(room[0],start,end)
         return dict(title='오늘의 키워드' if not arg else '키워드 분석',subtitle=f'{start} ~ {end}',note='',**result)
-    members=await verified_members(api) if not arg else None
-    day=today-timedelta(days=1) if arg=='어제' else today
-    async with db_connect() as db:
-        if arg=='어제':
-            rows=await (await db.execute("SELECT COALESCE(u.display_name,'이름 미확인'),s.message_count FROM daily_mvp_results s LEFT JOIN users u USING(user_id) WHERE activity_date=? ORDER BY rank,s.user_id LIMIT 3",(day,))).fetchall()
-        else:
-            rows=await (await db.execute("SELECT COALESCE(u.display_name,'이름 미확인'),s.message_count FROM daily_user_message_stats s LEFT JOIN users u USING(user_id) WHERE activity_date=? AND message_count>0 AND (?::text[] IS NULL OR s.user_id=ANY(?::text[])) ORDER BY message_count DESC,s.user_id LIMIT 3",(day,members,members))).fetchall()
-    return dict(title='오늘의 주인공' if not arg else '어제의 주인공',subtitle=str(day),items=[[r[0],int(r[1])] for r in rows],summary=[],note='')
+    return None
 
 def fallback(p):
     return '\n'.join([p['title'],p['subtitle'],*[f'{k}: {v}' for k,v in p['summary']],*[f'{i+1}. {k} · {v:,}' for i,(k,v) in enumerate(p.get('items',[]))],p.get('note','')]).strip()

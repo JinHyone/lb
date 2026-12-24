@@ -12,29 +12,9 @@ class RenderTests(unittest.TestCase):
         from linebot_app.render_engine import render_fun
         from PIL import Image
         import io
-        for payload in [dict(title='오늘의 키워드',subtitle='예시',items=[('게임',5),('선물',2)],summary=[]),dict(title='오늘의 주인공',subtitle='예시',items=[('사용자',5)],summary=[]),dict(title='성장 그래프',subtitle='예시',summary=[('레벨','7')],points=[['2026-12-24',100,2],['2026-12-25',200,3]])]:
+        for payload in [dict(title='오늘의 키워드',subtitle='예시',items=[('게임',5),('선물',2)],summary=[]),dict(title='성장 그래프',subtitle='예시',summary=[('레벨','7')],points=[['2026-12-24',100,2],['2026-12-25',200,3]])]:
             im=Image.open(io.BytesIO(render_fun(payload)))
             self.assertEqual(im.format,'PNG'); im.verify()
-
-class FinalizeTests(unittest.IsolatedAsyncioTestCase):
-    async def test_finalize_transaction(self):
-        from contextlib import asynccontextmanager
-        from unittest.mock import AsyncMock, Mock
-        from datetime import date
-        from types import SimpleNamespace
-        from linebot_app.fun_reports import finalize_mvp
-        @asynccontextmanager
-        async def transaction(): yield
-        conn=SimpleNamespace(execute=AsyncMock(),transaction=transaction)
-        @asynccontextmanager
-        async def connect(): yield SimpleNamespace(conn=conn)
-        with patch('linebot_app.fun_reports.db_connect',connect):
-            await finalize_mvp(date(2026,12,25))
-        self.assertEqual(conn.execute.await_count,2)
-        sql,day=conn.execute.await_args.args
-        self.assertIn('ON CONFLICT DO NOTHING',sql)
-        self.assertIn('activity_date < $1',sql)
-        self.assertEqual(day,date(2026,12,25))
 
 class KeywordQualityTests(unittest.TestCase):
     def test_suffix_and_privacy(self):
@@ -93,3 +73,13 @@ class IncrementalKeywordTests(unittest.TestCase):
             totals[w]+=n; users.setdefault(w,set()).add(u)
         total=totals.pop(''); participants=len(users.pop(''))
         self.assertEqual(rank_keywords(totals,{w:len(u) for w,u in users.items()},Counter(),total,0,participants),expected)
+
+class ConversationalStopwordTests(unittest.TestCase):
+    def test_fallback_fillers(self):
+        from linebot_app.fun_reports import keyword_terms
+        with patch('linebot_app.fun_reports._kiwi',return_value=None):
+            self.assertEqual(keyword_terms('내가 나도 다들 그래 이제 나는 그럼 등등 이제는 게임을 크리스마스에는'), {'게임','크리스마스'})
+    def test_filter_compounds_and_dictionary(self):
+        from linebot_app.fun_reports import keyword_terms
+        with patch('linebot_app.fun_reports.keyword_tokens',return_value=['그래','다들 게임','게임','HELLO','Python']):
+            self.assertEqual(keyword_terms('그래 게임',dictionary=('그래',)), {'게임','python'})

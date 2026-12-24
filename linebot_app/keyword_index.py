@@ -13,7 +13,7 @@ log = logging.getLogger(__name__)
 BATCH = 200
 
 def signature(config):
-    return hashlib.sha256(json.dumps(['v1',settings.timezone,config],sort_keys=True).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(['v2',settings.timezone,config],sort_keys=True).encode()).hexdigest()
 
 def bound(day):
     return datetime.combine(day,time.min,tzinfo=ZoneInfo(settings.timezone)).astimezone(timezone.utc).isoformat()

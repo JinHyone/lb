@@ -467,7 +467,7 @@ async def _command_personal(context: CommandContext) -> CommandResult:
     sender_display_name = context.sender_display_name
     reply_parts = context.reply_parts
     claim = context.claim
-    if stripped.split()[0] in {"/성장", "/주인공", "/키워드분석"}:
+    if stripped.split()[0] in {"/성장", "/키워드분석"}:
         from linebot_app.fun_reports import report
         from linebot_app.image_reports import message, payload
         if stripped.split()[0] == "/키워드분석":
