@@ -17,7 +17,7 @@ from linebot_app.command_registry import ParsedCommand, parse_command, normalize
 from linebot_app.services import group_name_for
 from linebot_app.database import db_connect
 from linebot_app.line_utils import field, iso_now, mention_targets, source_identity, utc_now
-from linebot_app.services import (claim_pending_mentions, finish_claim, low_activity_users,
+from linebot_app.services import (claim_pending_mentions, finish_claim, low_activity_users, current_member_ids,
     membership_history, record_event, statistics, set_main_stats_room, warning_count, cancel_latest_warning)
 from linebot_app.exporters import create_database_export
 
@@ -1132,12 +1132,15 @@ async def _command_low_activity(context: CommandContext) -> CommandResult:
             reply_parts.append("본방을 먼저 설정해 주세요. (/설정 본방)")
             return CommandResult(claim=claim)
         source_type, _, raw_chat_id = main.partition(":")
-        selected_date, rows = await low_activity_users(main, low_activity_offset)
+        member_ids = await current_member_ids(main, api) if low_activity_offset == 0 else None
+        selected_date, rows = await low_activity_users(main, low_activity_offset, member_ids)
         title = f"📉 {selected_date} 본방 소통량 미달 사용자"
         lines = [
             title, "━━━━━━━━━━━━━━",
             f"기준: {', '.join(MALE_GROUP_EMOJIS)} 남성 {MALE_DAILY_MIN_MESSAGES:,}개 / {', '.join(FEMALE_GROUP_EMOJIS)} 여성 {FEMALE_DAILY_MIN_MESSAGES:,}개 미만", ""
         ]
+        if low_activity_offset or member_ids is None:
+            lines.append("※ 입퇴장·채팅 기록 기준 (기록 누락 시 실제 참여 상태와 다를 수 있어요).")
         below_threshold = []
         for row in rows:
             name = await display_name_for(source_type, raw_chat_id, row["user_id"], api)

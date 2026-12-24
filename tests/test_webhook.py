@@ -194,14 +194,14 @@ class MainRoomLowActivityTests(unittest.IsolatedAsyncioTestCase):
                 lookup = AsyncMock(return_value=('2026-12-24', [{'user_id':'U1','day_count':2}]))
                 profile = AsyncMock(return_value='테스트')
                 fn = isolated('message_handler.py', '_command_low_activity', db_connect=db_connect,
-                    reports=NS(meta=AsyncMock(return_value=main)), low_activity_users=lookup,
+                    reports=NS(meta=AsyncMock(return_value=main)), low_activity_users=lookup, current_member_ids=AsyncMock(return_value=["U1"]),
                     display_name_for=profile, classify_user_group=lambda name:('남성',10),
                     MALE_GROUP_EMOJIS=['M'], FEMALE_GROUP_EMOJIS=['F'],
                     MALE_DAILY_MIN_MESSAGES=10, FEMALE_DAILY_MIN_MESSAGES=5)
                 ctx=NS(api=object(), chat_id='group:ADMIN', parsed=NS(low_activity_offset=1), reply_parts=[], claim=None)
                 await fn(ctx)
                 if main:
-                    lookup.assert_awaited_once_with(main,1)
+                    lookup.assert_awaited_once_with(main,1,None)
                     profile.assert_awaited_once_with(main.split(':')[0], 'MAIN', 'U1', ctx.api)
                     self.assertIn('본방',ctx.reply_parts[0])
                     self.assertIn('2개 / 10개',ctx.reply_parts[0])
@@ -209,3 +209,14 @@ class MainRoomLowActivityTests(unittest.IsolatedAsyncioTestCase):
                     lookup.assert_not_awaited()
                     profile.assert_not_awaited()
                     self.assertIn('/설정 본방',ctx.reply_parts[0])
+
+class MemberListingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_pages_and_failure(self):
+        fn = isolated('services.py', 'current_member_ids', field=field,
+                      retry_read=lambda call: call(), logging=__import__('logging'))
+        api = NS(get_group_members_ids=AsyncMock(side_effect=[NS(member_ids=['U1'], next='p'), NS(member_ids=['U2'], next=None)]))
+        self.assertEqual(await fn('group:G', api), ['U1','U2'])
+        api.get_group_members_ids.assert_awaited_with('G', start='p')
+        self.assertIsNone(await fn('room:R', api))
+        api.get_group_members_ids = AsyncMock(return_value=NS(member_ids=[], next=None))
+        self.assertEqual(await fn('group:G', api), [])

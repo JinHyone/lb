@@ -360,29 +360,71 @@ async def warning_count(chat_id: str, target_id: str) -> int:
     return int(row["n"])
 
 
-async def low_activity_users(chat_id: str, day_offset: int = 0):
-    """해당 날짜의 소통량을 그룹별 기준으로 판정해 미달 사용자 목록을 반환한다."""
-    local_today = datetime.now(ZoneInfo(settings.timezone)).date()
-    selected_date = local_today - timedelta(days=day_offset)
+async def current_member_ids(chat_id, api):
+    """LINE member listing is restricted on some accounts; never use partial pages."""
+    kind, _, raw = chat_id.partition(":")
+    method = getattr(api, {"group": "get_group_members_ids", "room": "get_room_members_ids"}.get(kind, ""), None)
+    if method is None:
+        return None
+    ids, seen, cursor = set(), set(), None
+    try:
+        while True:
+            page = await retry_read(lambda: method(raw, start=cursor) if cursor else method(raw))
+            members = field(page, "member_ids", "memberIds")
+            if members is None:
+                return None
+            ids.update(members)
+            cursor = field(page, "next")
+            if not cursor:
+                return sorted(ids)
+            if cursor in seen:
+                return None
+            seen.add(cursor)
+    except Exception:
+        logging.getLogger("linebot").warning("LINE 멤버 목록 조회 실패; 기록 기준으로 집계", exc_info=True)
+        return None
+
+
+async def low_activity_users(chat_id: str, day_offset: int = 0, member_ids=None):
+    """Membership at day end (today: now); infer unknown history from recorded evidence."""
+    now = datetime.now(ZoneInfo(settings.timezone))
+    selected_date = now.date() - timedelta(days=day_offset)
     local_start = datetime.combine(selected_date, datetime.min.time(), tzinfo=ZoneInfo(settings.timezone))
     start_utc = local_start.astimezone(timezone.utc).isoformat()
     end_utc = (local_start + timedelta(days=1)).astimezone(timezone.utc).isoformat()
+    cutoff = min(end_utc, now.astimezone(timezone.utc).isoformat())
     async with db_connect() as db:
         rows = await (await db.execute(
-            """WITH participants AS (
-                   SELECT DISTINCT user_id FROM messages
-                   WHERE chat_id=? AND user_id IS NOT NULL
+            """WITH candidates AS (
+                   SELECT user_id FROM messages WHERE chat_id=? AND user_id IS NOT NULL AND created_at<?
+                   UNION SELECT user_id FROM membership_events WHERE chat_id=?
+                   UNION SELECT unnest(?::text[])
+               ), latest AS (
+                   SELECT DISTINCT ON (user_id) user_id,event_type
+                   FROM membership_events WHERE chat_id=? AND occurred_at<?
+                   ORDER BY user_id,occurred_at DESC,id DESC
+               ), following AS (
+                   SELECT DISTINCT ON (user_id) user_id,event_type
+                   FROM membership_events WHERE chat_id=? AND occurred_at>=?
+                   ORDER BY user_id,occurred_at,id
+               ), observed AS (
+                   SELECT DISTINCT user_id FROM messages WHERE chat_id=? AND created_at<?
                ), daily AS (
-                   SELECT user_id, COUNT(*) AS day_count
-                   FROM messages
-                   WHERE chat_id=? AND user_id IS NOT NULL
-                     AND created_at>=? AND created_at<?
-                   GROUP BY user_id
+                   SELECT user_id, COUNT(*) AS day_count FROM messages
+                   WHERE chat_id=? AND created_at>=? AND created_at<? GROUP BY user_id
                )
-               SELECT participants.user_id, COALESCE(daily.day_count, 0) AS day_count
-               FROM participants LEFT JOIN daily USING(user_id)
-               ORDER BY day_count ASC, participants.user_id""",
-            (chat_id, chat_id, start_utc, end_utc),
+               SELECT c.user_id, COALESCE(daily.day_count,0) AS day_count
+               FROM candidates c LEFT JOIN latest l USING(user_id)
+               LEFT JOIN following f USING(user_id) LEFT JOIN observed o USING(user_id)
+               LEFT JOIN daily USING(user_id)
+               WHERE CASE WHEN ?::boolean THEN c.user_id=ANY(?::text[])
+                          WHEN l.event_type IS NOT NULL THEN l.event_type='joined'
+                          WHEN f.event_type IS NOT NULL THEN f.event_type='left'
+                          ELSE o.user_id IS NOT NULL END
+               ORDER BY day_count,c.user_id""",
+            (chat_id, cutoff, chat_id, member_ids or [], chat_id, cutoff,
+             chat_id, cutoff, chat_id, cutoff, chat_id, start_utc, end_utc,
+             day_offset == 0 and member_ids is not None, member_ids or []),
         )).fetchall()
     return selected_date.isoformat(), rows
 
