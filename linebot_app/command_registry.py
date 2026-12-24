@@ -207,5 +207,11 @@ def usage_for(text, *, admin=False, granted=()):
     """Use the same visible reference for invalid arguments, not hidden commands."""
     head = text.split(maxsplit=1)[0] if text.strip() else ''
     if not head.startswith('/') or COMMAND_ALIASES.get(head.casefold()) in HIDDEN: return None
-    result = build_help('',admin=admin,granted=granted,section=head)
-    return result if result.startswith('명령어 검색\n') else None
+    # Numeric commands belong to other bots; never infer help from examples.
+    if re.fullmatch(r"/\d+", head):
+        return None
+    head = HEAD_ALIASES.get(head.casefold(), head)
+    matches = [line for entries in SECTIONS.values() for key, line in entries
+               if key not in HIDDEN and command_allowed(key, admin=admin, granted=granted)
+               and re.match(re.escape(head) + r"(?:\s|$)", line, re.IGNORECASE)]
+    return "\n".join(["명령어 검색", *matches]) if matches else None

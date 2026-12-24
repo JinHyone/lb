@@ -181,3 +181,17 @@ class NextTests(unittest.TestCase):
         self.assertEqual(analysis_period('/분석 지난 주'),'last')
         self.assertEqual(normalize_command('/설정 소통 확인'),'/소통설정')
         self.assertEqual(parse_command('/설정 본방 확인').name,'settings_overview')
+
+class AutomaticUsageTests(unittest.TestCase):
+    def test_numeric_and_unknown_commands_are_ignored(self):
+        from linebot_app.command_registry import usage_for
+        for text in ('/1', '/2', '/3', '/123', '/1 추가', '/7', '/없는명령', '/통'):
+            for admin in (False, True):
+                self.assertIsNone(parse_command(text).name)
+                self.assertIsNone(usage_for(text, admin=admin, granted=DELEGABLE))
+
+    def test_known_command_usage_and_explicit_help(self):
+        from linebot_app.command_registry import usage_for
+        self.assertIn('/통계', usage_for('/통계 잘못된인수', admin=True))
+        self.assertIsNone(usage_for('/데이터베이스 잘못된인수', admin=True))
+        self.assertEqual(parse_command('/도움말 분석').name, 'help')

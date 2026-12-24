@@ -211,3 +211,6 @@ All registered command keys map to execution routes. The callback checks the sha
 - All 21 command handlers and execute_command now accept one keyword-constructed, frozen/slotted per-message context. ParsedCommand is the sole source of parsed arguments. The reply list remains shared and mention claims retain their existing return contract.
 - No public command, help, schema, authentication, or keyword-session policy changes. No new project files.
 - 60 unit tests passed locally; live LINE/PostgreSQL integration remains unverified.
+
+### Phase 7H fix
+Automatic usage hints now require an exact visible command head; numeric slash commands are ignored. Explicit help is unchanged.
