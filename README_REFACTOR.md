@@ -238,3 +238,8 @@ Automatic usage hints now require an exact visible command head; numeric slash c
 
 ## Ranking-only membership filter
 Totals, activity counts, trends and concentration retain departed users. Only ranking rows are filtered. Expected LINE listing 403 is cached per API client until restart; individual profile fallback remains unchanged.
+
+### 관리자 콘솔 UI 리뉴얼
+- 로그인과 작업 화면 분리, 6개 메뉴별 화면 전환, 메뉴 진입 시 필요한 API만 조회.
+- 사용자 목록과 상세 패널 분리, 주요 수치에서 바로 수정, 모바일 대응.
+- 기존 API, 권한, 통계, DB 스키마 유지. 운영 연동 검증은 별도 필요.
