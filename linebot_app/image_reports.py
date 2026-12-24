@@ -6,6 +6,9 @@ from .config import settings
 NAVY='#172B40'; GRAY='#64748B'; GREEN='#15803D'; BG='#F1F5F9'
 from .render_engine import draw_text, render_personal, render_analysis, png_bytes, card_background
 def render(p):
+    if p['kind']=='fun':
+        from .render_engine import render_fun
+        return render_fun(p['args'][0])
     if p['kind']=='personal':
         return render_personal(*p['args'])
     if p['kind'] in ('weekly','activity'):
@@ -98,6 +101,9 @@ async def message(p):
         url=f'{base}/report-images/{token}'; return ImageMessage(original_content_url=url,preview_image_url=url)
     except Exception:
         logging.getLogger(__name__).exception('Report image failed')
+        if p['kind']=='fun':
+            from .fun_reports import fallback
+            return TextMessage(text=fallback(p['args'][0])[:4500])
         if p['kind']=='personal':
             from .personal import lines
             return TextMessage(text="\n".join(lines(*p['args']))[:4500])

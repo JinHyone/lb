@@ -564,6 +564,14 @@ async def _command_personal(context: CommandContext) -> CommandResult:
     sender_display_name = context.sender_display_name
     reply_parts = context.reply_parts
     claim = context.claim
+    if stripped.split()[0] in {"/성장", "/주인공", "/키워드분석"}:
+        from linebot_app.fun_reports import report
+        from linebot_app.image_reports import message, payload
+        data = await report(stripped, user_id, sender_display_name, context.api)
+        if data is None:
+            reply_parts.append("본방을 먼저 설정해 주세요.")
+            return CommandResult(claim=claim)
+        return CommandResult(claim=claim, messages=(await message(payload("fun", data)),))
     from linebot_app.personal import personal_response
     response_text, outgoing = await personal_response(stripped, user_id, minimum_messages_for_name(sender_display_name), sender_display_name, member_ids=await verified_members(context.api) if stripped in {"/내순위", "/레벨순위", "/내정보", "/레벨"} else None)
     if outgoing is not None:

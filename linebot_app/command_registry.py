@@ -6,6 +6,8 @@ import re
 
 COMMANDS = {'/내정보':'개인 프로필 및 활동 캘린더','/내순위':'내 채팅 및 레벨 순위','/내소통':'일일 전체 메시지 소통량과 마감 시간','/내기록':'개인 활동 최고 기록','/레벨':'레벨과 경험치','/레벨순위':'누적 경험치 순위'}
 
+COMMANDS.update({"/성장":"성장 그래프 (7, 90, 전체)","/주인공":"오늘의 주인공 (어제, 순위, 나)","/키워드분석":"키워드 분석 (어제, 7, 30)"})
+
 COMMAND_ALIASES = {
     "/도움말": "help",
     "/도움": "help",
@@ -156,7 +158,7 @@ class ParsedCommand:
 def parse_command(text: str) -> ParsedCommand:
     """Normalize a message into a command using the slash command prefix."""
     text = normalize_command(text)
-    command = "personal" if text in COMMANDS else COMMAND_ALIASES.get(text.casefold())
+    command = "personal" if text in COMMANDS or re.fullmatch(r"/성장(?: (?:[1-9][0-9]{0,2}|전체))?|/주인공(?: (?:어제|순위|나))?|/키워드분석(?: (?:어제|7|30))?", text) else COMMAND_ALIASES.get(text.casefold())
     for key, pattern, field, numeric in COMPILED_RULES:
         match = pattern.fullmatch(text)
         if match is None:

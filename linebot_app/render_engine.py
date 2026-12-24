@@ -287,3 +287,36 @@ def heat_color(colors, value, maximum):
 
 def card_background(draw,x,y,width,height,radius,color):
     draw.rounded_rectangle((x,y,x+width,y+height),radius=radius,fill=color)
+
+
+def render_fun(p):
+    im=Image.new('RGB',(1000, max(520,220+len(p.get('items',[]))*62) if 'points' not in p else 1000),'white'); d=ImageDraw.Draw(im)
+    def txt(x,y,s,size=28,color='#202124',anchor='la',limit=920): draw_text(im,x,y,str(s),size,color,anchor,limit)
+    txt(40,30,p['title'],44); txt(40,92,p['subtitle'],25,'#687386')
+    if 'points' in p:
+        for i,(label,value) in enumerate(p['summary']):
+            x=40+i*310; card_background(d,x,150,300,110,12,'#F3F5F8'); txt(x+12,160,label,22,'#687386'); txt(x+12,200,value,32,limit=276)
+        for index,label,y in [(2,'레벨 성장 추이',310),(1,'누적 경험치',610)]:
+            txt(40,y,label,30); pts=p['points']; vals=[r[index] for r in pts]; lo=min(vals); hi=max(vals); span=max(1,hi-lo)
+            for j in range(4):
+                yy=y+240-j*55; d.line((130,yy,950,yy),fill='#E5EAF1',width=2); txt(115,yy-12,f'{lo+span*j/3:,.0f}',20,'#687386','ra')
+            coords=[(130+820*i/max(1,len(vals)-1),y+240-165*(v-lo)/span) for i,v in enumerate(vals)]
+            if len(coords)>1: d.line(coords,fill='#6487BD',width=5)
+            else:
+                x,z=coords[0]; d.ellipse((x-4,z-4,x+4,z+4),fill='#6487BD')
+            txt(130,y+250,pts[0][0],20,'#687386'); txt(950,y+250,pts[-1][0],20,'#687386','ra')
+    else:
+        items=p.get('items',[])
+        if '키워드' in p['title'] and items:
+            # Compact word cloud above the frequency list, using the shared font renderer.
+            im=Image.new('RGB',(1000,im.height+250),'white'); d=ImageDraw.Draw(im)
+            txt(40,30,p['title'],44); txt(40,92,p['subtitle'],25,'#687386')
+            for i,(word,count) in enumerate(items[:6]):
+                x=190+(i%3)*310; y=155+(i//3)*105
+                txt(x,y,word, min(48,22+int(26*count/items[0][1])),'#6487BD','ma',280)
+        peak=max([v for _,v in items]+[1]);
+        if not items: txt(40,170,'기록 없음',32)
+        for i,(name,n) in enumerate(items):
+            y=150+i*62+(250 if '키워드' in p['title'] else 0); txt(40,y,f'{i+1}. {name}',26,limit=690); txt(960,y,f'{n:,}',26,anchor='ra'); progress_bar(im,40,y+37,920,n/peak,'#E5EAF1','#6487BD',12)
+    if p.get('note'): txt(40,im.height-42,p['note'],19,'#687386')
+    return png_bytes(im)

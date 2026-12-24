@@ -307,6 +307,10 @@ async def initialize_database() -> dict[str, str]:
                     await conn.execute("CREATE TABLE IF NOT EXISTS admin_user_edits (user_id TEXT PRIMARY KEY, alias TEXT NOT NULL DEFAULT '', memo TEXT NOT NULL DEFAULT '', xp_offset BIGINT NOT NULL DEFAULT 0)")
                     await conn.execute("CREATE TABLE IF NOT EXISTS admin_data_audit (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, user_id TEXT NOT NULL, field TEXT NOT NULL, before_value TEXT NOT NULL, after_value TEXT NOT NULL, reason TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())")
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(3)")
+                if not await conn.fetchval("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=4)"):
+                    await conn.execute("CREATE TABLE IF NOT EXISTS daily_mvp_days (activity_date DATE PRIMARY KEY, finalized_at TIMESTAMPTZ NOT NULL DEFAULT now())")
+                    await conn.execute("CREATE TABLE IF NOT EXISTS daily_mvp_results (activity_date DATE NOT NULL REFERENCES daily_mvp_days(activity_date), user_id TEXT NOT NULL, message_count BIGINT NOT NULL, rank INTEGER NOT NULL, PRIMARY KEY(activity_date,user_id))")
+                    await conn.execute("INSERT INTO schema_migrations(version) VALUES(4)")
             activity_settings = await conn.fetch(
             "SELECT key, value FROM bot_metadata WHERE key LIKE 'activity_%' OR key LIKE 'role_emoji_%'"
             )

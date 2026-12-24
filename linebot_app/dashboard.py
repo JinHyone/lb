@@ -145,3 +145,11 @@ async def user_edits(request: Request,user_id: str):
         edit=await db.conn.fetchrow('SELECT alias,memo FROM admin_user_edits WHERE user_id=$1',user_id)
         audit=await db.conn.fetch('SELECT field,before_value,after_value,reason,created_at FROM admin_data_audit WHERE user_id=$1 ORDER BY id DESC LIMIT 100',user_id)
     return {'alias':edit['alias'] if edit else '', 'memo':edit['memo'] if edit else '', 'audit':[dict(r) for r in audit]}
+
+@router.get('/fun')
+async def fun_dashboard(request: Request, kind: str='keywords', user_id: str=''):
+    authorize(request)
+    from .fun_reports import report
+    commands={'keywords':'/키워드분석 7','mvp':'/주인공','growth':'/성장'}
+    if kind not in commands or (kind=='growth' and not user_id): raise HTTPException(422,'조회 대상 확인')
+    return await report(commands[kind],user_id,'성장 기록',request.app.state.line_api)
