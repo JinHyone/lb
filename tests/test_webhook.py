@@ -220,3 +220,32 @@ class MemberListingTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await fn('room:R', api))
         api.get_group_members_ids = AsyncMock(return_value=NS(member_ids=[], next=None))
         self.assertEqual(await fn('group:G', api), [])
+
+class VerifiedActivityMemberTests(unittest.IsolatedAsyncioTestCase):
+    async def test_departed_profile_never_uses_cache(self):
+        class Missing(Exception):
+            status = 404
+        fn = isolated('message_handler.py', 'verified_member_name', field=field,
+                      retry_read=lambda call: call())
+        api = NS(get_group_member_profile=AsyncMock(side_effect=[Missing(), NS(display_name='새 멤버')]))
+        self.assertIsNone(await fn('group','G','U1',api))
+        self.assertEqual(await fn('group','G','U2',api), '새 멤버')
+
+    async def test_zero_chat_and_departed(self):
+        from contextlib import asynccontextmanager
+        @asynccontextmanager
+        async def db_connect():
+            yield object()
+        fn = isolated('message_handler.py', '_command_low_activity', db_connect=db_connect,
+            reports=NS(meta=AsyncMock(return_value='group:G')),
+            low_activity_users=AsyncMock(return_value=('2026-12-24',[{'user_id':'left','day_count':0},{'user_id':'new','day_count':0}])),
+            current_member_ids=AsyncMock(return_value=None),
+            verified_member_name=AsyncMock(side_effect=[None,'새 멤버']),
+            display_name_for=AsyncMock(side_effect=AssertionError('cache used')),
+            classify_user_group=lambda name: ('남성',10) if name else None,
+            MALE_GROUP_EMOJIS=['M'], FEMALE_GROUP_EMOJIS=['F'], MALE_DAILY_MIN_MESSAGES=10, FEMALE_DAILY_MIN_MESSAGES=5)
+        ctx=NS(api=object(), parsed=NS(low_activity_offset=0), reply_parts=[], claim=None)
+        await fn(ctx)
+        self.assertIn('새 멤버 — 0개 / 10개',ctx.reply_parts[0])
+        self.assertNotIn('left',ctx.reply_parts[0])
+        self.assertNotIn('입퇴장',ctx.reply_parts[0])

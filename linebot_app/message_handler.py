@@ -1118,6 +1118,18 @@ async def _command_keyword_settings(context: CommandContext) -> CommandResult:
     return CommandResult(claim=claim)
 
 
+async def verified_member_name(source_type, raw_chat_id, user_id, api):
+    """Never use cached names as evidence of current group membership."""
+    try:
+        method = api.get_group_member_profile if source_type == "group" else api.get_room_member_profile
+        profile = await retry_read(lambda: method(raw_chat_id, user_id))
+        return field(profile, "display_name", "displayName")
+    except Exception as exc:
+        if getattr(exc, "status", None) == 404:
+            return None
+        raise
+
+
 async def _command_low_activity(context: CommandContext) -> CommandResult:
     api = context.api
     low_activity_offset = context.parsed.low_activity_offset
@@ -1139,11 +1151,17 @@ async def _command_low_activity(context: CommandContext) -> CommandResult:
             title, "━━━━━━━━━━━━━━",
             f"기준: {', '.join(MALE_GROUP_EMOJIS)} 남성 {MALE_DAILY_MIN_MESSAGES:,}개 / {', '.join(FEMALE_GROUP_EMOJIS)} 여성 {FEMALE_DAILY_MIN_MESSAGES:,}개 미만", ""
         ]
-        if low_activity_offset or member_ids is None:
-            lines.append("※ 입퇴장·채팅 기록 기준 (기록 누락 시 실제 참여 상태와 다를 수 있어요).")
         below_threshold = []
         for row in rows:
-            name = await display_name_for(source_type, raw_chat_id, row["user_id"], api)
+            try:
+                if low_activity_offset == 0 and member_ids is None:
+                    name = await verified_member_name(source_type, raw_chat_id, row["user_id"], api)
+                else:
+                    name = await display_name_for(source_type, raw_chat_id, row["user_id"], api)
+            except Exception:
+                log.exception("소통미달 참여자 확인 실패")
+                reply_parts.append("소통미달 조회에 실패했어요. 잠시 후 다시 시도해 주세요.")
+                return CommandResult(claim=claim)
             classification = classify_user_group(name)
             if classification is None:
                 continue

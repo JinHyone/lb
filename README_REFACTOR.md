@@ -226,3 +226,6 @@ Automatic usage hints now require an exact visible command head; numeric slash c
 
 ### 본방 소통미달 참여자 필터
 오늘은 LINE 멤버 목록 우선, 조회 불가 시 입퇴장 및 채팅 기록 기준. 과거는 해당 날짜 종료 시점 기준으로 추정. 기존 기록 유지.
+
+### 소통미달 현재 참여 확인
+전체 멤버 API 실패 시 캐시 닉네임 대신 본방 멤버 프로필을 직접 확인하며 404는 제외한다. 기록 기준 안내 문구 제거. 과거 날짜 집계 정책 유지.
