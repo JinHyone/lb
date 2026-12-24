@@ -14,9 +14,14 @@ def authorize(request):
         raise HTTPException(403,'관리자 인증에 실패했습니다.')
 
 @router.get('/users')
-async def users(request: Request, q: str=''):
+async def users(request: Request, q: str='', page: int=1, status: str='all'):
     authorize(request)
-    return {'users': (await search_users(q))[:20]}
+    from .services import verified_members
+    if status not in ('all','active','inactive'): raise HTTPException(422,'잘못된 상태')
+    ids=await verified_members(request.app.state.line_api) if status!='all' else None
+    async with db_connect() as db:
+        result=await db.conn.fetch("""SELECT u.user_id,u.display_name,u.last_seen,COALESCE(e.alias,'') alias FROM users u LEFT JOIN admin_user_edits e USING(user_id) WHERE ($1='' OR strpos(lower(COALESCE(u.display_name,'')),lower($1))>0 OR strpos(lower(u.user_id),lower($1))>0 OR strpos(lower(COALESCE(e.alias,'')),lower($1))>0 OR EXISTS(SELECT 1 FROM nickname_history h WHERE h.user_id=u.user_id AND (strpos(lower(h.old_name),lower($1))>0 OR strpos(lower(h.new_name),lower($1))>0))) AND ($2='all' OR ($2='active' AND u.user_id=ANY($3::text[])) OR ($2='inactive' AND NOT u.user_id=ANY($3::text[]))) ORDER BY u.last_seen DESC,u.user_id LIMIT 31 OFFSET $4""",q[:100],status,ids or [],max(0,page-1)*30)
+    return {'users':[dict(r) for r in result[:30]],'more':len(result)>30}
 
 @router.get('/user')
 async def user(request: Request, user_id: str):
@@ -49,7 +54,7 @@ async def levels(request: Request):
     authorize(request)
     from .personal import progress
     async with db_connect() as db:
-        data=await rows(db,"SELECT COALESCE(u.display_name,'이름 미확인') name,s.total_count,RANK() OVER(ORDER BY s.total_count DESC) rank FROM user_message_stats s LEFT JOIN users u USING(user_id) WHERE s.total_count>0 ORDER BY s.total_count DESC,s.user_id LIMIT 50")
+        data=await rows(db,"SELECT COALESCE(u.display_name,'이름 미확인') name,GREATEST(0,s.total_count+COALESCE(e.xp_offset,0)) total_count,RANK() OVER(ORDER BY GREATEST(0,s.total_count+COALESCE(e.xp_offset,0)) DESC) rank FROM user_message_stats s LEFT JOIN users u USING(user_id) LEFT JOIN admin_user_edits e USING(user_id) WHERE GREATEST(0,s.total_count+COALESCE(e.xp_offset,0))>0 ORDER BY total_count DESC,s.user_id LIMIT 50")
     return {'levels':[dict(r,level=progress(r['total_count'])[0]) for r in data]}
 
 from pydantic import BaseModel, Field
@@ -79,3 +84,64 @@ async def system_status(request: Request):
     async with db_connect() as db:
         versions = await rows(db, 'SELECT version, applied_at FROM schema_migrations ORDER BY version')
     return dict(snapshot(), migrations=[dict(v) for v in versions])
+
+from datetime import date
+from typing import Literal
+from .personal import required
+
+class UserEdit(BaseModel):
+    user_id: str = Field(min_length=1,max_length=128)
+    field: Literal['alias','memo','total','daily','xp','level']
+    value: str = Field(max_length=4000)
+    reason: str = Field(min_length=1,max_length=500)
+    day: date | None = None
+
+@router.post('/user/edit')
+async def edit_user(request: Request, body: UserEdit):
+    authorize(request)
+    uid=body.user_id
+    async with db_connect() as db:
+        async with db.conn.transaction():
+            if not await db.conn.fetchval('SELECT EXISTS(SELECT 1 FROM users WHERE user_id=$1)',uid):
+                raise HTTPException(404,'사용자 없음')
+            await db.conn.execute('INSERT INTO user_message_stats(user_id,total_count) VALUES($1,0) ON CONFLICT DO NOTHING',uid)
+            total=await db.conn.fetchval('SELECT total_count FROM user_message_stats WHERE user_id=$1 FOR UPDATE',uid)
+            await db.conn.execute('INSERT INTO admin_user_edits(user_id) VALUES($1) ON CONFLICT DO NOTHING',uid)
+            edit=await db.conn.fetchrow('SELECT * FROM admin_user_edits WHERE user_id=$1 FOR UPDATE',uid)
+            field=body.field
+            if field in ('alias','memo'):
+                if field=='alias' and len(body.value)>100: raise HTTPException(422,'표시 이름은 100자 이하')
+                before=edit[field]; after=body.value
+                await db.conn.execute(f'UPDATE admin_user_edits SET {field}=$2 WHERE user_id=$1',uid,after)
+            else:
+                try: n=int(body.value)
+                except ValueError: raise HTTPException(422,'정수를 입력하세요.')
+                if not 0<=n<=1000000000: raise HTTPException(422,'0~10억 범위')
+                xp=max(0,total+edit['xp_offset'])
+                if field in ('xp','level'):
+                    if field=='level' and not 1<=n<=10000: raise HTTPException(422,'수정 가능 레벨 1~10000')
+                    before=xp; after=n if field=='xp' else sum(required(i) for i in range(1,n))
+                    await db.conn.execute('UPDATE admin_user_edits SET xp_offset=$2 WHERE user_id=$1',uid,after-total)
+                else:
+                    before=total
+                    if field=='daily':
+                        from .reports import today
+                        if body.day is None or body.day>today(): raise HTTPException(422,'유효한 날짜 필요')
+                        before=await db.conn.fetchval('SELECT message_count FROM daily_user_message_stats WHERE user_id=$1 AND activity_date=$2',uid,body.day) or 0
+                        new_total=total+n-before
+                        if new_total<0: raise HTTPException(422,'누적 채팅 수보다 큰 차감')
+                        await db.conn.execute('INSERT INTO daily_user_message_stats VALUES($1,$2,$3) ON CONFLICT(user_id,activity_date) DO UPDATE SET message_count=excluded.message_count',uid,body.day,n)
+                    else: new_total=n
+                    after=n
+                    await db.conn.execute('UPDATE user_message_stats SET total_count=$2 WHERE user_id=$1',uid,new_total)
+                    await db.conn.execute('UPDATE admin_user_edits SET xp_offset=$2 WHERE user_id=$1',uid,xp-new_total)
+            await db.conn.execute('INSERT INTO admin_data_audit(user_id,field,before_value,after_value,reason) VALUES($1,$2,$3,$4,$5)',uid,field+(':'+str(body.day) if field=='daily' else ''),str(before),str(after),body.reason)
+    return {'ok':True}
+
+@router.get('/user/edits')
+async def user_edits(request: Request,user_id: str):
+    authorize(request)
+    async with db_connect() as db:
+        edit=await db.conn.fetchrow('SELECT alias,memo FROM admin_user_edits WHERE user_id=$1',user_id)
+        audit=await db.conn.fetch('SELECT field,before_value,after_value,reason,created_at FROM admin_data_audit WHERE user_id=$1 ORDER BY id DESC LIMIT 100',user_id)
+    return {'alias':edit['alias'] if edit else '', 'memo':edit['memo'] if edit else '', 'audit':[dict(r) for r in audit]}

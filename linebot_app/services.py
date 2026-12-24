@@ -262,22 +262,22 @@ async def finish_claim(mention_ids, token, delivered: bool):
         await db.commit()
 
 
-async def statistics(chat_id: str | None = None, day_offset: int = 0):
+async def statistics(chat_id: str | None = None, day_offset: int = 0, member_ids=None):
     """본방에서 누적 집계한 통계 테이블만 조회한다."""
     local_today = datetime.now(ZoneInfo(settings.timezone)).date()
     selected_date = local_today - timedelta(days=day_offset)
     async with db_connect() as db:
         aggregate = await (await db.execute(
             """SELECT
-                   COALESCE((SELECT SUM(total_count) FROM user_message_stats),0) AS total,
-                   COALESCE((SELECT SUM(message_count) FROM daily_user_message_stats WHERE activity_date=?),0) AS day_count,
-                   (SELECT COUNT(*) FROM daily_user_message_stats WHERE activity_date=? AND message_count>0) AS users""",
-            (selected_date, selected_date),
+                   COALESCE((SELECT SUM(total_count) FROM user_message_stats WHERE (?::text[] IS NULL OR user_id=ANY(?::text[]))),0) AS total,
+                   COALESCE((SELECT SUM(message_count) FROM daily_user_message_stats WHERE activity_date=? AND (?::text[] IS NULL OR user_id=ANY(?::text[]))),0) AS day_count,
+                   (SELECT COUNT(*) FROM daily_user_message_stats WHERE activity_date=? AND message_count>0 AND (?::text[] IS NULL OR user_id=ANY(?::text[]))) AS users""",
+            (member_ids,member_ids,selected_date,member_ids,member_ids,selected_date,member_ids,member_ids),
         )).fetchone()
         top = await (await db.execute(
             """SELECT user_id, message_count AS count FROM daily_user_message_stats
-               WHERE activity_date=? ORDER BY message_count DESC, user_id""",
-            (selected_date,),
+               WHERE activity_date=? AND message_count>0 AND (?::text[] IS NULL OR user_id=ANY(?::text[])) ORDER BY message_count DESC, user_id""",
+            (selected_date,member_ids,member_ids),
         )).fetchall()
     return {"total": aggregate["total"], "day_count": aggregate["day_count"],
             "users": aggregate["users"], "top": top, "date": selected_date.isoformat(),
@@ -544,3 +544,28 @@ async def moderate(user_id, action, reason):
                 if wid is None: raise HTTPException(409,'취소할 경고 없음')
             await db.conn.execute('INSERT INTO admin_audit(action,target_id,reason,created_at,warning_id) VALUES($1,$2,$3,$4,$5)',action,user_id,reason,now,wid)
     return {'ok':True,'warning_id':wid}
+
+
+async def verified_members(api, chat_id=None):
+    """Return current members, never treating a cached name as membership proof."""
+    import asyncio
+    async with db_connect() as db:
+        if not chat_id:
+            row=await (await db.execute("SELECT value FROM bot_metadata WHERE key='main_stats_room'")).fetchone()
+            chat_id=row[0] if row else None
+        if not chat_id: return []
+        candidates=await (await db.execute("SELECT user_id FROM messages WHERE chat_id=? AND user_id IS NOT NULL UNION SELECT user_id FROM membership_events WHERE chat_id=? UNION SELECT user_id FROM user_message_stats",(chat_id,chat_id))).fetchall()
+    ids=await current_member_ids(chat_id,api)
+    if ids is not None: return ids
+    kind,_,raw=chat_id.partition(':')
+    method=api.get_group_member_profile if kind=='group' else api.get_room_member_profile
+    limit=asyncio.Semaphore(8)
+    async def check(uid):
+        async with limit:
+            try:
+                await retry_read(lambda: method(raw,uid))
+                return uid
+            except Exception as exc:
+                if getattr(exc,'status',None)==404: return None
+                raise
+    return [uid for uid in await asyncio.gather(*(check(r[0]) for r in candidates)) if uid is not None]

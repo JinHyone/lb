@@ -6,7 +6,7 @@ from .config import settings
 from .database import db_connect
 from .line_utils import is_countable_message
 from .line_utils import iso_now
-from .services import group_name_for
+from .services import group_name_for, verified_members
 from . import image_reports as images
 from .analysis_metrics import ranking_changes, activity_streak, retention
 TZ=ZoneInfo(settings.timezone)
@@ -53,7 +53,7 @@ async def activity(chat,name,days):
         heat[t.weekday()][t.hour//3]+=1
         hourly[t.weekday()][t.hour]+=1
     return images.payload("activity",name,days,[sum(r[i] for r in heat) for i in range(8)],heat,hourly=hourly)
-async def weekly(chat,name,period="last"):
+async def weekly(chat,name,period="last",member_ids=None):
     from collections import Counter
     end=today()-timedelta(days=today().weekday()); start=end-timedelta(days=7)
     if period=="current": start=end; end=today()+timedelta(days=1)
@@ -71,6 +71,8 @@ async def weekly(chat,name,period="last"):
         cohort=await rows(db,"SELECT user_id,MIN(occurred_at) AS joined FROM membership_events WHERE chat_id=? AND event_type='joined' GROUP BY user_id HAVING MIN(occurred_at)>=? AND MIN(occurred_at)<?",chat,stamp(start),stamp(end))
         cohort_data=await messages(db,chat,start,end+timedelta(days=7))
     retained,eligible=retention([(r['user_id'],datetime.fromisoformat(r['joined']).astimezone(TZ)) for r in cohort],[(r['user_id'],t) for r,t in cohort_data],datetime.now(TZ))
+    if member_ids is not None:
+        allowed=set(member_ids); data=[x for x in data if x[0]["user_id"] in allowed]; previous=[x for x in previous if x[0]["user_id"] in allowed]
     changes=ranking_changes(data,previous)
     step=5 if span>7 else 1
     previous_start=start-timedelta(days=span if period!="current" else 7)
@@ -96,7 +98,7 @@ async def weekly_loop(api):
                 if claimed:
                     try:
                         name=await group_name_for(chat,api) or '본방'
-                        await api.push_message(PushMessageRequest(to=destination.split(':',1)[1],messages=[await message(await weekly(chat,name))]))
+                        await api.push_message(PushMessageRequest(to=destination.split(':',1)[1],messages=[await message(await weekly(chat,name,member_ids=await verified_members(api,chat)))]))
                     except Exception:
                         async with db_connect() as db:
                             await db.execute('DELETE FROM bot_metadata WHERE key=?',(key,))

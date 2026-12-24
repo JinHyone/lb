@@ -303,6 +303,10 @@ async def initialize_database() -> dict[str, str]:
                     await conn.execute("INSERT INTO processed_message_ids(message_id) SELECT DISTINCT line_message_id FROM messages WHERE line_message_id IS NOT NULL AND line_message_id <> '' ON CONFLICT DO NOTHING")
                     await conn.execute("INSERT INTO processed_events(event_id,processed_at) SELECT event_id,created_at FROM messages WHERE event_id IS NOT NULL ON CONFLICT DO NOTHING")
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(2)")
+                if not await conn.fetchval("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=3)"):
+                    await conn.execute("CREATE TABLE IF NOT EXISTS admin_user_edits (user_id TEXT PRIMARY KEY, alias TEXT NOT NULL DEFAULT '', memo TEXT NOT NULL DEFAULT '', xp_offset BIGINT NOT NULL DEFAULT 0)")
+                    await conn.execute("CREATE TABLE IF NOT EXISTS admin_data_audit (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, user_id TEXT NOT NULL, field TEXT NOT NULL, before_value TEXT NOT NULL, after_value TEXT NOT NULL, reason TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())")
+                    await conn.execute("INSERT INTO schema_migrations(version) VALUES(3)")
             activity_settings = await conn.fetch(
             "SELECT key, value FROM bot_metadata WHERE key LIKE 'activity_%' OR key LIKE 'role_emoji_%'"
             )

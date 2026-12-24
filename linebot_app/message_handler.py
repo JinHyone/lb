@@ -17,7 +17,7 @@ from linebot_app.command_registry import ParsedCommand, parse_command, normalize
 from linebot_app.services import group_name_for
 from linebot_app.database import db_connect
 from linebot_app.line_utils import field, iso_now, mention_targets, source_identity, utc_now
-from linebot_app.services import (claim_pending_mentions, finish_claim, low_activity_users, current_member_ids,
+from linebot_app.services import (claim_pending_mentions, finish_claim, low_activity_users, current_member_ids, verified_members,
     membership_history, record_event, statistics, set_main_stats_room, warning_count, cancel_latest_warning)
 from linebot_app.exporters import create_database_export
 
@@ -565,7 +565,7 @@ async def _command_personal(context: CommandContext) -> CommandResult:
     reply_parts = context.reply_parts
     claim = context.claim
     from linebot_app.personal import personal_response
-    response_text, outgoing = await personal_response(stripped, user_id, minimum_messages_for_name(sender_display_name), sender_display_name)
+    response_text, outgoing = await personal_response(stripped, user_id, minimum_messages_for_name(sender_display_name), sender_display_name, member_ids=await verified_members(context.api) if stripped in {"/내순위", "/레벨순위", "/내정보", "/레벨"} else None)
     if outgoing is not None:
         return CommandResult(claim=claim, messages=(outgoing,))
     reply_parts.append(response_text)
@@ -668,7 +668,7 @@ async def _command_reports(context: CommandContext) -> CommandResult:
         async with db_connect() as db:
             main = await reports.meta(db,"main_stats_room")
         if not main: reply_parts.append("본방을 먼저 설정해 주세요. (/설정 본방)")
-        else: payload = await reports.weekly(main,await group_name_for(main,api) or "본방", analysis_period(stripped))
+        else: payload = await reports.weekly(main,await group_name_for(main,api) or "본방", analysis_period(stripped), member_ids=await verified_members(api,main))
     else:
         reply_parts.append("사용법: /분석 [지난주/이번주/한달] 또는 /분석 시간대 [일수]")
     if payload:
@@ -777,7 +777,7 @@ async def _command_stats_summary(context: CommandContext) -> CommandResult:
     else:
         label = "본방 누적 통계" if command != "stats day" else f"본방 {offset}일 전 통계"
         reply_parts.append(await format_stats(
-            label, await statistics(None, offset), source_type, raw_chat_id, api
+            label, await statistics(None, offset, await verified_members(api)), source_type, raw_chat_id, api
         ))
     return CommandResult(claim=claim)
 
@@ -786,7 +786,7 @@ async def _command_stats_all(context: CommandContext) -> CommandResult:
     api = context.api
     reply_parts = context.reply_parts
     claim = context.claim
-    reply_parts.append(await format_stats("전체 통계", await statistics(), "user", None, api))
+    reply_parts.append(await format_stats("전체 통계", await statistics(member_ids=await verified_members(api)), "user", None, api))
     return CommandResult(claim=claim)
 
 
