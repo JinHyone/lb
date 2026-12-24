@@ -309,7 +309,7 @@ async def handle_message(request: Request, event, api):
             await db.execute("DELETE FROM keyword_setup_sessions WHERE chat_id=? AND admin_user_id=?", (chat_id, user_id))
             await db.execute("DELETE FROM keyword_setup_items WHERE chat_id=? AND admin_user_id=?", (chat_id, user_id))
             await db.commit()
-        await api.reply_message(ReplyMessageRequest(reply_token=event.reply_token, messages=[TextMessage(text="키워드 설정을 취소했어요.")]))
+        await send_response(api, event, [TextMessage(text="키워드 설정을 취소했어요.")])
         return
 
     if can_use_admin_command:
@@ -395,7 +395,7 @@ async def handle_message(request: Request, event, api):
                 response_text = "⚠️ 텍스트, 사진 또는 LINE 스티커만 설정할 수 있어요. 이 메시지는 개수에 포함하지 않았어요."
                 if message_type == "image" and not PUBLIC_BASE_URL:
                     response_text += " 사진 저장에는 공개 HTTPS 주소를 가리키는 PUBLIC_BASE_URL 환경변수가 필요해요."
-            await api.reply_message(ReplyMessageRequest(reply_token=event.reply_token, messages=[TextMessage(text=response_text)]))
+            await send_response(api, event, [TextMessage(text=response_text)])
             return
 
     if message_type != "text" or not text:
@@ -421,8 +421,11 @@ async def handle_message(request: Request, event, api):
         reply_parts=reply_parts,
         claim=claim,
     )
-    handled, claim = await execute_command(context)
-    if handled:
+    result = await execute_command(context)
+    claim = result.claim
+    if result.messages:
+        await send_response(api, event, result.messages, claim=claim,
+                            suppress_errors=result.suppress_errors, chat_id=chat_id, event_id=event_id)
         return
 
     if not stripped.startswith("/"):
@@ -449,7 +452,7 @@ async def handle_message(request: Request, event, api):
                     image_url = f"{PUBLIC_BASE_URL}/keyword-media/{item['media_key']}"
                     outgoing.append(ImageMessage(original_content_url=image_url, preview_image_url=image_url))
             if outgoing:
-                await api.reply_message(ReplyMessageRequest(reply_token=event.reply_token, messages=outgoing[:5]))
+                await send_response(api, event, outgoing[:5])
                 return
 
     if ECHO_MESSAGES and not stripped.startswith("/"):
@@ -479,18 +482,28 @@ async def handle_message(request: Request, event, api):
     if not reply_parts:
         # New user greeting is intentionally opt-in to avoid unwanted spam.
         return
-    reply_text = "\n\n".join(reply_parts)[:MAX_REPLY_CHARS]
+    await send_response(api, event, text_parts=reply_parts, claim=claim,
+                        suppress_errors=True, chat_id=chat_id, event_id=event_id)
+
+
+async def send_response(api, event, messages=(), *, text_parts=(), claim=None,
+                        suppress_errors=False, chat_id=None, event_id=None):
+    """Single reply boundary; acknowledge mention claims only after delivery."""
     try:
-        # 모든 응답은 별도 카드/창 없이 일반 LINE 채팅 텍스트로 전송한다.
-        outgoing_message = TextMessage(text=reply_text)
-        await api.reply_message(ReplyMessageRequest(
-            reply_token=event.reply_token,
-            messages=[outgoing_message],
-        ))
+        outgoing = list(messages)
+        if text_parts:
+            outgoing.append(TextMessage(text="\n\n".join(text_parts)[:MAX_REPLY_CHARS]))
+        if not outgoing:
+            return
+        if len(outgoing) > 5:
+            raise ValueError("LINE reply supports at most five messages")
+        await api.reply_message(ReplyMessageRequest(reply_token=event.reply_token, messages=outgoing))
     except Exception:
-        log.exception("대화방 %s의 이벤트 %s에 답장하지 못했습니다.", chat_id, event_id)
         if claim:
             await finish_claim(claim[1], claim[0], delivered=False)
+        if not suppress_errors:
+            raise
+        log.exception("대화방 %s의 이벤트 %s에 답장하지 못했습니다.", chat_id, event_id)
         return
     if claim:
         await finish_claim(claim[1], claim[0], delivered=True)
@@ -519,31 +532,33 @@ class CommandContext:
     claim: tuple[str, list[int]] | None
 
 
-CommandResult = tuple[bool, tuple[str, list[int]] | None]
+@dataclass(frozen=True, slots=True)
+class CommandResult:
+    claim: tuple[str, list[int]] | None = None
+    messages: tuple[object, ...] = ()
+    suppress_errors: bool = False
 
 
 async def execute_command(context: CommandContext) -> CommandResult:
-    """Authorize and dispatch; return (reply already handled, pending mention claim)."""
+    """Authorize and dispatch; return a response plan and pending mention claim."""
     command = context.parsed.name
     route, denial = resolve_execution(command, admin=context.elevated_admin, granted=context.command_permissions)
     if denial:
         context.reply_parts.append(denial)
-        return False, context.claim
+        return CommandResult(claim=context.claim)
     if command is None and context.stripped.startswith("/"):
         from linebot_app.command_registry import usage_for
         usage = usage_for(context.stripped, admin=context.elevated_admin, granted=context.command_permissions)
         if usage:
             context.reply_parts.append(usage)
-        return False, context.claim
+        return CommandResult(claim=context.claim)
     handler = COMMAND_HANDLERS.get(route)
     if handler is None:
-        return False, context.claim
+        return CommandResult(claim=context.claim)
     return await handler(context)
 
 
 async def _command_personal(context: CommandContext) -> CommandResult:
-    api = context.api
-    event = context.event
     user_id = context.user_id
     stripped = context.stripped
     sender_display_name = context.sender_display_name
@@ -552,10 +567,9 @@ async def _command_personal(context: CommandContext) -> CommandResult:
     from linebot_app.personal import personal_response
     response_text, outgoing = await personal_response(stripped, user_id, minimum_messages_for_name(sender_display_name), sender_display_name)
     if outgoing is not None:
-        await api.reply_message(ReplyMessageRequest(reply_token=event.reply_token, messages=[outgoing]))
-        return True, claim
+        return CommandResult(claim=claim, messages=(outgoing,))
     reply_parts.append(response_text)
-    return False, claim
+    return CommandResult(claim=claim)
 
 
 async def _command_settings_overview(context: CommandContext) -> CommandResult:
@@ -575,7 +589,7 @@ async def _command_settings_overview(context: CommandContext) -> CommandResult:
         if stripped == "/설정 본방 확인": reply_parts.append(f"본방: {main_name}")
         elif stripped == "/설정 주간보고 확인": reply_parts.append(f"자동 주간 보고: {'켜짐' if enabled == 'true' else '꺼짐'}")
         else: reply_parts.append(f"봇 설정\n본방: {main_name}\n관리자방: {admin_name}\n자동 주간 보고: {'켜짐' if enabled == 'true' else '꺼짐'}\n\n상세 사용법: /도움말 설정")
-    return False, claim
+    return CommandResult(claim=claim)
 
 
 async def _command_user_search(context: CommandContext) -> CommandResult:
@@ -590,12 +604,11 @@ async def _command_user_search(context: CommandContext) -> CommandResult:
         found = await search_users(stripped.partition(" ")[2])
         await remember_results(chat_id,user_id,found)
         reply_parts.append("\n".join(["닉네임 검색 · 5분간 /유저 번호 또는 /닉변 번호", *[f"{i}. {r['display_name'] or '이름 미확인'} · {r['last_seen'][:10]}" for i,r in enumerate(found[:20],1)], *(["검색어를 더 구체적으로 입력해 주세요."] if len(found)>20 else [])]) if found else "검색 결과가 없어요.")
-    return False, claim
+    return CommandResult(claim=claim)
 
 
 async def _command_reports(context: CommandContext) -> CommandResult:
     api = context.api
-    event = context.event
     source_type = context.source_type
     raw_chat_id = context.raw_chat_id
     chat_id = context.chat_id
@@ -660,11 +673,12 @@ async def _command_reports(context: CommandContext) -> CommandResult:
         reply_parts.append("사용법: /분석 [지난주/이번주/한달] 또는 /분석 시간대 [일수]")
     if payload:
         try:
-            await api.reply_message(ReplyMessageRequest(reply_token=event.reply_token,messages=[await reports.message(payload)]))
+            outgoing = await reports.message(payload)
         except Exception:
-            log.exception("이미지 보고서 전송 실패")
-        return True, claim
-    return False, claim
+            log.exception("이미지 보고서 생성 실패")
+            return CommandResult(claim=claim)
+        return CommandResult(claim=claim, messages=(outgoing,), suppress_errors=True)
+    return CommandResult(claim=claim)
 
 
 async def _command_main_room_settings(context: CommandContext) -> CommandResult:
@@ -683,7 +697,7 @@ async def _command_main_room_settings(context: CommandContext) -> CommandResult:
     else:
         await set_main_stats_room(chat_id)
         reply_parts.append("본방으로 설정했어요.")
-    return False, claim
+    return CommandResult(claim=claim)
 
 
 async def _command_help(context: CommandContext) -> CommandResult:
@@ -697,7 +711,7 @@ async def _command_help(context: CommandContext) -> CommandResult:
         f"{configured_group_emoji_label()} · 남성 {MALE_DAILY_MIN_MESSAGES}개 / 여성 {FEMALE_DAILY_MIN_MESSAGES}개",
         admin=elevated_admin, granted=command_permissions, section=stripped.partition(" ")[2]
     ))
-    return False, claim
+    return CommandResult(claim=claim)
 
 
 async def _command_stats_user(context: CommandContext) -> CommandResult:
@@ -744,7 +758,7 @@ async def _command_stats_user(context: CommandContext) -> CommandResult:
             f"💬 누적 채팅 수  {total_count:,}개\n"
             f"📅 오늘 채팅 수  {today_count:,}개"
         )
-    return False, claim
+    return CommandResult(claim=claim)
 
 
 async def _command_stats_summary(context: CommandContext) -> CommandResult:
@@ -765,7 +779,7 @@ async def _command_stats_summary(context: CommandContext) -> CommandResult:
         reply_parts.append(await format_stats(
             label, await statistics(None, offset), source_type, raw_chat_id, api
         ))
-    return False, claim
+    return CommandResult(claim=claim)
 
 
 async def _command_stats_all(context: CommandContext) -> CommandResult:
@@ -773,7 +787,7 @@ async def _command_stats_all(context: CommandContext) -> CommandResult:
     reply_parts = context.reply_parts
     claim = context.claim
     reply_parts.append(await format_stats("전체 통계", await statistics(), "user", None, api))
-    return False, claim
+    return CommandResult(claim=claim)
 
 
 async def _command_stats_me(context: CommandContext) -> CommandResult:
@@ -814,7 +828,7 @@ async def _command_stats_me(context: CommandContext) -> CommandResult:
             f"💬 누적 채팅 수  {int(row['total_count'] or 0):,}개\n"
             f"📅 오늘 채팅 수  {int(row['today_count'] or 0):,}개"
         )
-    return False, claim
+    return CommandResult(claim=claim)
 
 
 async def _command_mentions(context: CommandContext) -> CommandResult:
@@ -846,7 +860,7 @@ async def _command_mentions(context: CommandContext) -> CommandResult:
             claim = (token, [r["id"] for r in rows])
         else:
             reply_parts.append("📭 현재 대화방에서 새로 확인할 멘션이나 답장이 없어요.")
-    return False, claim
+    return CommandResult(claim=claim)
 
 
 async def _command_welcome_settings(context: CommandContext) -> CommandResult:
@@ -917,7 +931,7 @@ async def _command_welcome_settings(context: CommandContext) -> CommandResult:
             reply_parts.append("환영 문구를 저장했어요.")
     else:
         reply_parts.append("❌ 사용법: /환영설정 켜기|끄기|문구 (내용)|초기화")
-    return False, claim
+    return CommandResult(claim=claim)
 
 
 async def _command_role_settings(context: CommandContext) -> CommandResult:
@@ -961,7 +975,7 @@ async def _command_role_settings(context: CommandContext) -> CommandResult:
                     f"✅ {role} 역할 이모티콘을 {emoji or '미설정'}(으)로 저장했어요."
                     + ("\n이 변경은 저장된 프로필 이름이 갱신된 뒤 권한 판정에 반영돼요." if role in {"방장", "관리자"} else "")
                 )
-    return False, claim
+    return CommandResult(claim=claim)
 
 
 async def _command_permission_settings(context: CommandContext) -> CommandResult:
@@ -992,7 +1006,7 @@ async def _command_permission_settings(context: CommandContext) -> CommandResult
                 from linebot_app.permissions import update_role_permission
                 await update_role_permission(role_name, command_name, action == "허용")
                 reply_parts.append(f"✅ {role_name} 직급의 '{parts[1]}' 명령어를 {action}했어요.")
-    return False, claim
+    return CommandResult(claim=claim)
 
 
 async def _command_activity_settings(context: CommandContext) -> CommandResult:
@@ -1059,7 +1073,7 @@ async def _command_activity_settings(context: CommandContext) -> CommandResult:
             except Exception:
                 log.exception("소통 설정 저장 실패")
                 reply_parts.append("설정을 저장하지 못했어요. 다시 시도해 주세요.")
-    return False, claim
+    return CommandResult(claim=claim)
 
 
 async def _command_keyword_settings(context: CommandContext) -> CommandResult:
@@ -1101,7 +1115,7 @@ async def _command_keyword_settings(context: CommandContext) -> CommandResult:
         reply_parts.append("📚 등록된 키워드\n" + ("\n".join(f"• {row['keyword']} ({row['item_count']}개)" for row in rows) if rows else "등록된 키워드가 없어요."))
     else:
         reply_parts.append("❌ 사용법: /키워드 설정 (키워드) (1~5) / /키워드 목록 / /키워드 삭제 (키워드) / /키워드 취소")
-    return False, claim
+    return CommandResult(claim=claim)
 
 
 async def _command_low_activity(context: CommandContext) -> CommandResult:
@@ -1146,7 +1160,7 @@ async def _command_low_activity(context: CommandContext) -> CommandResult:
             if len(below_threshold) >= 50:
                 lines.append("\n※ 표시 가능한 최대 50명까지만 보여 줬어요.")
         reply_parts.append("\n".join(lines))
-    return False, claim
+    return CommandResult(claim=claim)
 
 
 async def _command_warning_alerts(context: CommandContext) -> CommandResult:
@@ -1173,7 +1187,7 @@ async def _command_warning_alerts(context: CommandContext) -> CommandResult:
             name = await display_name_for(source_type, raw_chat_id, row["target_id"], api)
             lines.append(f"🚨 {name or row['target_id']} — 경고 {int(row['n'])}회 · 관리자 확인 필요")
     reply_parts.append("\n".join(lines))
-    return False, claim
+    return CommandResult(claim=claim)
 
 
 async def _command_warnings(context: CommandContext) -> CommandResult:
@@ -1229,7 +1243,7 @@ async def _command_warnings(context: CommandContext) -> CommandResult:
                 count = await warning_count(chat_id, target_id)
                 alert = f"\n🚨 경고 {WARNING_ALERT_THRESHOLD}회 이상: 관리자 확인이 필요해요." if count >= WARNING_ALERT_THRESHOLD else ""
                 reply_parts.append(f"{name or target_id} · 경고 {count}회{alert}")
-    return False, claim
+    return CommandResult(claim=claim)
 
 
 async def _command_membership(context: CommandContext) -> CommandResult:
@@ -1316,7 +1330,7 @@ async def _command_membership(context: CommandContext) -> CommandResult:
             lines.append("\n특정 사용자 조회: /입퇴장 사용자ID 또는 /입퇴장 @사용자")
         if argument or scope_chat_id:
             reply_parts.append("\n".join(lines)[:MAX_REPLY_CHARS])
-    return False, claim
+    return CommandResult(claim=claim)
 
 
 async def _command_db(context: CommandContext) -> CommandResult:
@@ -1338,7 +1352,7 @@ async def _command_db(context: CommandContext) -> CommandResult:
             "잠시 후 다시 시도해 주세요.\n"
             "문제가 계속되면 관리자에게 문의해 주세요."
         )
-    return False, claim
+    return CommandResult(claim=claim)
 
 
 COMMAND_HANDLERS = {

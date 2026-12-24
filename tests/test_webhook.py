@@ -5,14 +5,24 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, Mock
 from fastapi import HTTPException
+from dataclasses import dataclass
 
 ROOT = Path(__file__).resolve().parents[1] / 'linebot_app'
+
+def result_class():
+    tree = ast.parse((ROOT / 'message_handler.py').read_text())
+    node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'CommandResult')
+    ns = dict(dataclass=dataclass)
+    exec(compile(ast.Module(body=[node], type_ignores=[]), '<result>', 'exec'), ns)
+    return ns['CommandResult']
+
+CommandResult = result_class()
 
 def isolated(file, name, **namespace):
     tree = ast.parse((ROOT / file).read_text())
     node = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == name)
     node.decorator_list = []
-    namespace.update(Request=object, HTTPException=HTTPException, CommandContext=object, CommandResult=object)
+    namespace.update(Request=object, HTTPException=HTTPException, CommandContext=object, CommandResult=CommandResult)
     exec(compile(ast.Module(body=[node], type_ignores=[]), str(file), 'exec'), namespace)
     return namespace[name]
 
@@ -95,22 +105,22 @@ class StabilityTests(unittest.IsolatedAsyncioTestCase):
 class CommandDispatchTests(unittest.IsolatedAsyncioTestCase):
     async def test_dispatch_preserves_result_and_blocks_denied(self):
         from linebot_app.command_registry import resolve_execution
-        handler = AsyncMock(return_value=(True, ('token', [1])))
+        handler = AsyncMock(return_value=CommandResult(claim=('token', [1]), messages=('image',)))
         fn = isolated('message_handler.py', 'execute_command', resolve_execution=resolve_execution, COMMAND_HANDLERS={'warnings': handler})
         context = NS(parsed=NS(name='warnings'), stripped='/경고', elevated_admin=False, command_permissions=(), reply_parts=[], claim=None)
-        self.assertEqual(await fn(context), (False, None))
+        self.assertEqual(await fn(context), CommandResult())
         self.assertTrue(context.reply_parts)
         handler.assert_not_awaited()
         context.elevated_admin=True
         context.reply_parts=[]
-        self.assertEqual(await fn(context), (True, ('token', [1])))
+        self.assertEqual(await fn(context), CommandResult(claim=('token', [1]), messages=('image',)))
         handler.assert_awaited_once_with(context)
 
     async def test_main_room_handler_validation(self):
         setter = AsyncMock()
         fn = isolated('message_handler.py', '_command_main_room_settings', set_main_stats_room=setter)
         replies = []
-        self.assertEqual(await fn(NS(source_type='user', chat_id='g', parsed=NS(main_room_settings_argument=''), reply_parts=replies, claim=None)), (False, None))
+        self.assertEqual(await fn(NS(source_type='user', chat_id='g', parsed=NS(main_room_settings_argument=''), reply_parts=replies, claim=None)), CommandResult())
         setter.assert_not_awaited()
         await fn(NS(source_type='group', chat_id='g', parsed=NS(main_room_settings_argument=''), reply_parts=replies, claim=None))
         setter.assert_awaited_once_with('g')
@@ -136,3 +146,39 @@ class CommandDispatchTests(unittest.IsolatedAsyncioTestCase):
         for handler in handlers:
             self.assertEqual([a.arg for a in handler.args.args], ['context'])
             self.assertIsNone(handler.args.kwarg)
+
+
+class ResponseTests(unittest.IsolatedAsyncioTestCase):
+    async def test_send_and_claim(self):
+        api = NS(reply_message=AsyncMock())
+        finish = AsyncMock()
+        fn = isolated('message_handler.py', 'send_response', TextMessage=NS,
+                      ReplyMessageRequest=NS, MAX_REPLY_CHARS=8, finish_claim=finish, log=Mock())
+        await fn(api, NS(reply_token='r'), text_parts=['abc', 'defgh'], claim=('t',[1]))
+        self.assertEqual(api.reply_message.call_args.args[0].messages[0].text, 'abc\n\ndef')
+        finish.assert_awaited_once_with([1], 't', delivered=True)
+        api.reply_message.reset_mock(); finish.reset_mock()
+        await fn(api, NS(reply_token='r'), ['image', 'sticker'])
+        self.assertEqual(api.reply_message.call_args.args[0].messages, ['image','sticker'])
+        finish.assert_not_awaited()
+        api.reply_message.reset_mock()
+        await fn(api, NS(reply_token='r'))
+        api.reply_message.assert_not_awaited()
+
+    async def test_failed_reply_releases_claim(self):
+        api = NS(reply_message=AsyncMock(side_effect=RuntimeError('failed')))
+        finish = AsyncMock()
+        fn = isolated('message_handler.py', 'send_response', ReplyMessageRequest=NS,
+                      finish_claim=finish, log=Mock())
+        await fn(api, NS(reply_token='r'), ['image'], claim=('t',[1]), suppress_errors=True)
+        finish.assert_awaited_once_with([1], 't', delivered=False)
+        with self.assertRaises(RuntimeError):
+            await fn(api, NS(reply_token='r'), ['image'])
+        with self.assertRaises(ValueError):
+            await fn(api, NS(reply_token='r'), ['image']*6)
+
+    def test_command_handlers_do_not_send_directly(self):
+        tree = ast.parse((ROOT / 'message_handler.py').read_text())
+        for node in tree.body:
+            if isinstance(node, ast.AsyncFunctionDef) and node.name != 'send_response':
+                self.assertFalse(any(isinstance(n, ast.Attribute) and n.attr == 'reply_message' for n in ast.walk(node)), node.name)

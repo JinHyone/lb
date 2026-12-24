@@ -214,3 +214,9 @@ All registered command keys map to execution routes. The callback checks the sha
 
 ### Phase 7H fix
 Automatic usage hints now require an exact visible command head; numeric slash commands are ignored. Explicit help is unchanged.
+
+### Phase 7I — common message response delivery
+- CommandResult now carries prepared LINE messages and mention claims; command handlers no longer call reply_message directly.
+- send_response centralizes message-event replies, text joining/truncation, five-message limit, and mention delivery acknowledgement. Keyword setup and reactions use the same boundary.
+- Existing report generation failure logging and report send error suppression retained; personal and keyword send errors propagate as before. Membership greetings and scheduled push messages remain separate.
+- Existing numeric command help fix and permission policies unchanged. 65 unit tests passed; live LINE/PostgreSQL not verified.
