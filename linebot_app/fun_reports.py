@@ -35,12 +35,19 @@ _SUFFIX = re.compile(r'(?:에서는|에게는|으로는|이라도|에는|에서|
 def keyword_tokens(text, dictionary=()):
     analyzer = _kiwi(dictionary)
     if analyzer is not None:
-        tokens = analyzer.tokenize(text)
+        try:
+            tokens = analyzer.tokenize(text)
+        except Exception:
+            logging.getLogger(__name__).exception("Kiwi tokenization failed; using fallback")
+            return _fallback_tokens(text)
         words = [t.form for t in tokens if t.tag in ('NNG','NNP','SL') and len(t.form)>=2]
         for a,b in zip(tokens,tokens[1:]):
             if a.tag in ('NNG','NNP') and b.tag in ('NNG','NNP') and 0 <= b.start-a.start-a.len <= 1 and len(a.form+b.form)>=4 and a.form not in STOP and b.form not in STOP:
                 words.append(a.form+' '+b.form)
         return words
+    return _fallback_tokens(text)
+
+def _fallback_tokens(text):
     words=[]
     for w in re.findall(r'[가-힣]{2,}|[A-Za-z]{2,}',text):
         if w in STOP: continue
@@ -55,64 +62,58 @@ def _clean(text):
     if text.startswith('/'): return ''
     return re.sub(r'https?://\S+|www\.\S+|\S+@\S+|@\S+|\d[\d\s-]{5,}|[ㄱ-ㅎㅏ-ㅣ]+', ' ',text)
 
-def keyword_analysis(records, previous=(), excluded=(), dictionary=()):
+def keyword_terms(text, excluded=(), dictionary=()):
     blocked=STOP | set(excluded)
-    def terms(text):
-        words=keyword_tokens(text,dictionary) if dictionary else keyword_tokens(text)
-        words += [w for w in dictionary if re.search(r"(?<![가-힣A-Za-z])"+re.escape(w),text,re.I)]
-        return {w.lower() for w in words if len(w)>=2 and not any(part in blocked for part in w.lower().split())}
+    words=keyword_tokens(text,dictionary) if dictionary else keyword_tokens(text)
+    words += [w for w in dictionary if re.search(r"(?<![가-힣A-Za-z])"+re.escape(w),text,re.I)]
+    return {w.lower() for w in words if 2<=len(w)<=80 and not any(part in blocked for part in w.lower().split())}
+
+def keyword_analysis(records, previous=(), excluded=(), dictionary=()):
     counts=Counter(); users={}; baseline=Counter(); total=0; prev_total=0; participants=set()
     for uid,text in records:
         text=_clean(text)
         if not text.strip(): continue
         total+=1; participants.add(uid)
-        for w in terms(text):
+        for w in keyword_terms(text, excluded, dictionary):
             counts[w]+=1; users.setdefault(w,set()).add(uid)
     for _,text in previous:
         text=_clean(text)
         if not text.strip(): continue
         prev_total+=1
-        baseline.update(terms(text))
+        baseline.update(keyword_terms(text, excluded, dictionary))
+    return rank_keywords(counts, {w:len(u) for w,u in users.items()}, baseline, total, prev_total, len(participants))
+
+def rank_keywords(counts, users, baseline, total, prev_total, participants):
     def score(w):
-        n=counts[w]; u=len(users[w]); idf=math.log(1+(prev_total+1)/(baseline[w]+1)) if prev_total else 1
+        n=counts[w]; u=users[w]; idf=math.log(1+(prev_total+1)/(baseline[w]+1)) if prev_total else 1
         return math.log1p(n)*math.sqrt(u)*min(4,idf)
     ranked=sorted(counts,key=lambda w:(-score(w),-counts[w],w))[:15]
     rising=[]
     if prev_total and total:
         for w,n in counts.items():
             old=baseline[w]/prev_total; new=n/total
-            if n>=3 and len(users[w])>=2 and new>old*1.5 and new-old>=0.01:
+            if n>=3 and users[w]>=2 and new>old*1.5 and new-old>=0.01:
                 rising.append((w,round((new/old-1)*100) if old else None,n,new-old))
     rising.sort(key=lambda x:(-x[3],-x[2],x[0]))
-    return {'rising': [list(x[:3]) for x in rising[:5]], 'items':[(w,counts[w]) for w in ranked], 'keyword_details':{w:{'users':len(users[w]),'score':round(score(w),3)} for w in ranked},'summary':[('분석 메시지',f'{total:,}개'),('분석 참여자',f'{len(participants):,}명')]}
+    return {'rising': [list(x[:3]) for x in rising[:5]], 'items':[(w,counts[w]) for w in ranked], 'keyword_details':{w:{'users':users[w],'score':round(score(w),3)} for w in ranked},'summary':[('분석 메시지',f'{total:,}개'),('분석 참여자',f'{participants:,}명')]}
 
 def keywords(texts):
     return keyword_analysis((str(i),t) for i,t in enumerate(texts))['items']
 
-_keyword_cache = {}
-_keyword_lock = asyncio.Lock()
 
 async def keyword_settings(db):
     row=await (await db.execute("SELECT value FROM bot_metadata WHERE key='keyword_analysis_settings'")).fetchone()
-    return json.loads(row[0]) if row else {'excluded':[], 'dictionary':[]}
+    try:
+        raw = json.loads(row[0]) if row else {}
+        if not isinstance(raw, dict): raise ValueError("invalid keyword settings")
+        return {key: [v for v in raw.get(key, []) if isinstance(v, str)] if isinstance(raw.get(key), list) else [] for key in ('excluded', 'dictionary')}
+    except (ValueError, TypeError):
+        logging.getLogger(__name__).warning('Invalid keyword settings; using defaults')
+        return {'excluded': [], 'dictionary': []}
 
 async def keyword_report(room,start,end):
-    def bound(d): return datetime.combine(d,time.min,tzinfo=ZoneInfo(settings.timezone)).astimezone(timezone.utc).isoformat()
-    async with _keyword_lock:
-        async with db_connect() as db:
-            config=await keyword_settings(db)
-            key=(room,start,end,tuple(config['excluded']),tuple(config['dictionary']))
-            now=clock.monotonic()
-            for k,(stamp,_) in list(_keyword_cache.items()):
-                if now-stamp>=120: del _keyword_cache[k]
-            if key in _keyword_cache: return _keyword_cache[key][1]
-            sql="SELECT user_id,message_text FROM messages WHERE chat_id=? AND message_type='text' AND created_at>=? AND created_at<?"
-            rows=await (await db.execute(sql,(room,bound(start),bound(end+timedelta(days=1))))).fetchall()
-            previous=await (await db.execute(sql,(room,bound(start-(end-start+timedelta(days=1))),bound(start)))).fetchall()
-        result=await asyncio.to_thread(keyword_analysis,rows,previous,key[3],key[4])
-        if len(_keyword_cache)>=16: _keyword_cache.pop(next(iter(_keyword_cache)))
-        _keyword_cache[key]=(clock.monotonic(),result)
-        return result
+    from .keyword_index import query_report
+    return await query_report(room,start,end)
 
 async def finalize_mvp(today=None):
     """Freeze completed days atomically; restart-safe, including missed days."""

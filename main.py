@@ -54,6 +54,8 @@ async def lifespan(app: FastAPI):
         stack.push_async_callback(stop_task, weekly_task)
         from linebot_app.fun_reports import mvp_loop
         stack.push_async_callback(stop_task, asyncio.create_task(mvp_loop()))
+        from linebot_app.keyword_index import index_loop
+        stack.push_async_callback(stop_task, asyncio.create_task(index_loop()))
         yield
 
 

@@ -61,3 +61,35 @@ class KeywordSettingsTests(unittest.TestCase):
         with patch('linebot_app.fun_reports._kiwi',return_value=None):
             result=keyword_analysis([('a','네버랜드에서')],dictionary=('네버랜드',))
         self.assertIn(('네버랜드',1),result['items'])
+
+class KeywordCommandIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_public_dispatch_and_failure(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from linebot_app.command_registry import parse_command, normalize_command
+        from linebot_app.message_handler import execute_command
+        for command in ('/키워드분석','/키워드분석 어제','/키워드분석  7','/키워드분석 30'):
+            command=normalize_command(command)
+            ctx=SimpleNamespace(parsed=parse_command(command),stripped=command,elevated_admin=False,command_permissions=[],claim=None,reply_parts=[],user_id='u',sender_display_name='name',api=None)
+            with patch('linebot_app.fun_reports.report',AsyncMock(return_value={'title':'test'})), patch('linebot_app.image_reports.message',AsyncMock(return_value='image')):
+                self.assertEqual((await execute_command(ctx)).messages,('image',))
+            with patch('linebot_app.fun_reports.report',AsyncMock(side_effect=RuntimeError('test'))):
+                with self.assertLogs('linebot',level='ERROR'):
+                    await execute_command(ctx)
+                self.assertIn('오류',ctx.reply_parts[-1])
+
+class IncrementalKeywordTests(unittest.TestCase):
+    def test_batch_matches_direct(self):
+        from linebot_app.keyword_index import tokenize_batch
+        from linebot_app.fun_reports import keyword_analysis, rank_keywords
+        from collections import Counter
+        records=[('a','게임 게임'),('b','게임 선물'),('a','/키워드분석')]
+        with patch('linebot_app.fun_reports._kiwi',return_value=None):
+            done, counts=tokenize_batch([(i,u,t,'2026-12-24T10:00:00+00:00') for i,(u,t) in enumerate(records)],{'excluded':[],'dictionary':[]})
+            expected=keyword_analysis(records)
+        self.assertEqual(len(done),3)
+        totals=Counter(); users={}
+        for (_,u,w),n in counts.items():
+            totals[w]+=n; users.setdefault(w,set()).add(u)
+        total=totals.pop(''); participants=len(users.pop(''))
+        self.assertEqual(rank_keywords(totals,{w:len(u) for w,u in users.items()},Counter(),total,0,participants),expected)

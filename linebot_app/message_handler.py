@@ -470,7 +470,22 @@ async def _command_personal(context: CommandContext) -> CommandResult:
     if stripped.split()[0] in {"/성장", "/주인공", "/키워드분석"}:
         from linebot_app.fun_reports import report
         from linebot_app.image_reports import message, payload
-        data = await report(stripped, user_id, sender_display_name, context.api)
+        if stripped.split()[0] == "/키워드분석":
+            import asyncio
+            try:
+                data = await asyncio.wait_for(report(stripped, user_id, sender_display_name, context.api), timeout=20)
+                if data is not None:
+                    return CommandResult(claim=claim, messages=(await asyncio.wait_for(message(payload("fun", data)), timeout=8),))
+            except asyncio.TimeoutError:
+                log.warning("키워드 분석 응답 시간 초과: %s", stripped)
+                reply_parts.append("키워드 분석에 시간이 오래 걸리고 있어요. 잠시 후 다시 시도하거나 짧은 기간으로 조회해 주세요.")
+                return CommandResult(claim=claim)
+            except Exception:
+                log.exception("키워드 분석 실패: %s", stripped)
+                reply_parts.append("키워드 분석 중 오류가 발생했어요. 관리자에게 문의해 주세요.")
+                return CommandResult(claim=claim)
+        else:
+            data = await report(stripped, user_id, sender_display_name, context.api)
         if data is None:
             reply_parts.append("본방을 먼저 설정해 주세요.")
             return CommandResult(claim=claim)

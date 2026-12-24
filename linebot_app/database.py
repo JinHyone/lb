@@ -311,6 +311,12 @@ async def initialize_database() -> dict[str, str]:
                     await conn.execute("CREATE TABLE IF NOT EXISTS daily_mvp_days (activity_date DATE PRIMARY KEY, finalized_at TIMESTAMPTZ NOT NULL DEFAULT now())")
                     await conn.execute("CREATE TABLE IF NOT EXISTS daily_mvp_results (activity_date DATE NOT NULL REFERENCES daily_mvp_days(activity_date), user_id TEXT NOT NULL, message_count BIGINT NOT NULL, rank INTEGER NOT NULL, PRIMARY KEY(activity_date,user_id))")
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(4)")
+                if not await conn.fetchval("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=5)"):
+                    await conn.execute("""CREATE TABLE IF NOT EXISTS keyword_index_state (room TEXT PRIMARY KEY, signature TEXT NOT NULL);
+                    CREATE TABLE IF NOT EXISTS keyword_index_done (room TEXT NOT NULL, message_id BIGINT NOT NULL, day DATE NOT NULL, PRIMARY KEY(room,message_id));
+                    CREATE TABLE IF NOT EXISTS keyword_index_daily (room TEXT NOT NULL, day DATE NOT NULL, user_id TEXT NOT NULL, word TEXT NOT NULL, n BIGINT NOT NULL, PRIMARY KEY(room,day,user_id,word));
+                    CREATE INDEX IF NOT EXISTS keyword_done_day ON keyword_index_done(room,day);""")
+                    await conn.execute("INSERT INTO schema_migrations(version) VALUES(5)")
             activity_settings = await conn.fetch(
             "SELECT key, value FROM bot_metadata WHERE key LIKE 'activity_%' OR key LIKE 'role_emoji_%'"
             )
