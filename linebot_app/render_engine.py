@@ -313,10 +313,14 @@ def render_fun(p):
             txt(40,30,p['title'],44); txt(40,92,p['subtitle'],25,'#687386')
             for i,(word,count) in enumerate(items[:6]):
                 x=190+(i%3)*310; y=155+(i//3)*105
-                txt(x,y,word, min(48,22+int(26*count/items[0][1])),'#6487BD','ma',280)
+                txt(x,y,word, min(48,22+int(26*count/max(v for _,v in items))),'#6487BD','ma',280)
         peak=max([v for _,v in items]+[1]);
         if not items: txt(40,170,'기록 없음',32)
         for i,(name,n) in enumerate(items):
-            y=150+i*62+(250 if '키워드' in p['title'] else 0); txt(40,y,f'{i+1}. {name}',26,limit=690); txt(960,y,f'{n:,}',26,anchor='ra'); progress_bar(im,40,y+37,920,n/peak,'#E5EAF1','#6487BD',12)
+            y=150+i*62+(250 if '키워드' in p['title'] else 0); txt(40,y,f'{i+1}. {name}',26,limit=590); txt(960,y,f'{n:,}회 · {p["keyword_details"][name]["users"]}명' if name in p.get('keyword_details',{}) else f'{n:,}',24,anchor='ra'); progress_bar(im,40,y+37,920,n/peak,'#E5EAF1','#6487BD',12)
+    if p.get('rising'):
+        old=im; im=Image.new('RGB',(1000,old.height+80+48*len(p['rising'])),'white'); im.paste(old,(0,0)); txt(40,old.height,'급상승 키워드',32)
+        for i,(word,pct,n) in enumerate(p['rising']):
+            txt(40,old.height+52+i*48,word,26,limit=650); txt(960,old.height+52+i*48,'새로운 키워드' if pct is None else f'+{pct:,}%',24,'#26835A','ra')
     if p.get('note'): txt(40,im.height-42,p['note'],19,'#687386')
     return png_bytes(im)

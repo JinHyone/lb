@@ -35,3 +35,29 @@ class FinalizeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('ON CONFLICT DO NOTHING',sql)
         self.assertIn('activity_date < $1',sql)
         self.assertEqual(day,date(2026,12,25))
+
+class KeywordQualityTests(unittest.TestCase):
+    def test_suffix_and_privacy(self):
+        from linebot_app.fun_reports import keyword_analysis
+        with patch('linebot_app.fun_reports._kiwi',return_value=None):
+            result=keyword_analysis([('a','크리스마스에는 크리스마스에 https://example.com/비밀'),('b','크리스마스인데'),('c','/키워드분석')])
+        self.assertEqual(result['items'],[('크리스마스',2)])
+        self.assertEqual(result['keyword_details']['크리스마스']['users'],2)
+    def test_shared_topic(self):
+        from linebot_app.fun_reports import keyword_analysis
+        with patch('linebot_app.fun_reports.keyword_tokens',side_effect=lambda t:t.split()):
+            result=keyword_analysis([('a','게임')]*100+[(str(i),'크리스마스') for i in range(20)])
+        self.assertEqual(result['items'][0],('크리스마스',20))
+
+class KeywordSettingsTests(unittest.TestCase):
+    def test_rising_and_excluded(self):
+        from linebot_app.fun_reports import keyword_analysis
+        with patch('linebot_app.fun_reports._kiwi',return_value=None):
+            result=keyword_analysis([('a','크리스마스 게임'),('b','크리스마스'),('c','크리스마스')],[('a','게임')],('게임',))
+        self.assertEqual(result['items'],[('크리스마스',3)])
+        self.assertEqual(result['rising'],[['크리스마스',None,3]])
+    def test_dictionary_fallback(self):
+        from linebot_app.fun_reports import keyword_analysis
+        with patch('linebot_app.fun_reports._kiwi',return_value=None):
+            result=keyword_analysis([('a','네버랜드에서')],dictionary=('네버랜드',))
+        self.assertIn(('네버랜드',1),result['items'])

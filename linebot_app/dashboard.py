@@ -153,3 +153,29 @@ async def fun_dashboard(request: Request, kind: str='keywords', user_id: str='')
     commands={'keywords':'/키워드분석 7','mvp':'/주인공','growth':'/성장'}
     if kind not in commands or (kind=='growth' and not user_id): raise HTTPException(422,'조회 대상 확인')
     return await report(commands[kind],user_id,'성장 기록',request.app.state.line_api)
+
+@router.get('/keyword-settings')
+async def get_keyword_settings(request: Request):
+    authorize(request)
+    from .fun_reports import keyword_settings, _kiwi
+    import asyncio
+    async with db_connect() as db:
+        config=await keyword_settings(db)
+    return {**config,'kiwi':await asyncio.to_thread(_kiwi,tuple(config['dictionary'])) is not None}
+
+@router.post('/keyword-settings')
+async def save_keyword_settings(request: Request):
+    authorize(request)
+    import json, unicodedata, re
+    body=await request.json()
+    if not isinstance(body,dict): raise HTTPException(422,'잘못된 설정')
+    config={}
+    for field in ('excluded','dictionary'):
+        values=body.get(field)
+        if not isinstance(values,list) or len(values)>300 or any(not isinstance(v,str) for v in values): raise HTTPException(422,'최대 300개 단어')
+        words=[unicodedata.normalize('NFKC',v).strip().lower() for v in values]
+        if any(not re.fullmatch(r'[가-힣a-z0-9 ]{2,40}',w) for w in words): raise HTTPException(422,'단어는 2~40자의 한글, 영문, 숫자만 가능')
+        config[field]=sorted(set(words))
+    async with db_connect() as db:
+        await db.conn.execute("INSERT INTO bot_metadata(key,value) VALUES('keyword_analysis_settings',$1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",json.dumps(config,ensure_ascii=False))
+    return config

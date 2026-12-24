@@ -256,3 +256,6 @@ Totals, activity counts, trends and concentration retain departed users. Only ra
 
 ### 기존 /키워드 비활성화
 - 명령어 및 도움말, 권한 설정에서 제거. 기존 반응 데이터와 자동 반응은 유지하며 대기 설정 세션은 처리하지 않음. /키워드분석 유지.
+
+### Keyword quality update
+Keyword rankings use distinct message counts, distinct author counts and previous-period inverse frequency. Kiwi remains optional; fallback strips common Korean endings heuristically. Analysis runs off the event loop. Install kiwipiepy separately if a compatible wheel is available; fallback is not full morphological analysis. No schema changes.
