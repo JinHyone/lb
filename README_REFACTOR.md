@@ -235,3 +235,6 @@ Automatic usage hints now require an exact visible command head; numeric slash c
 - 채팅 수 변경 시 경험치를 보존하고, 경험치/레벨 변경 시 채팅 수를 보존한다. 날짜별 수정은 누적 채팅 수에도 차이를 반영한다. 누적 직접 수정은 날짜별 기록을 재분배하지 않는다.
 - 현재 참여자 통계는 LINE 멤버 목록 또는 개별 프로필 검증을 사용한다. API 오류 시 검증되지 않은 과거 기록을 현재 멤버로 간주하지 않는다.
 - 관리자 편집은 절대값 설정 방식이며 운영 DB 백업 후 배포 권장. 실제 PostgreSQL/LINE 및 브라우저 테스트 필요.
+
+## Ranking-only membership filter
+Totals, activity counts, trends and concentration retain departed users. Only ranking rows are filtered. Expected LINE listing 403 is cached per API client until restart; individual profile fallback remains unchanged.

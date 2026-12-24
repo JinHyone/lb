@@ -269,10 +269,10 @@ async def statistics(chat_id: str | None = None, day_offset: int = 0, member_ids
     async with db_connect() as db:
         aggregate = await (await db.execute(
             """SELECT
-                   COALESCE((SELECT SUM(total_count) FROM user_message_stats WHERE (?::text[] IS NULL OR user_id=ANY(?::text[]))),0) AS total,
-                   COALESCE((SELECT SUM(message_count) FROM daily_user_message_stats WHERE activity_date=? AND (?::text[] IS NULL OR user_id=ANY(?::text[]))),0) AS day_count,
-                   (SELECT COUNT(*) FROM daily_user_message_stats WHERE activity_date=? AND message_count>0 AND (?::text[] IS NULL OR user_id=ANY(?::text[]))) AS users""",
-            (member_ids,member_ids,selected_date,member_ids,member_ids,selected_date,member_ids,member_ids),
+                   COALESCE((SELECT SUM(total_count) FROM user_message_stats),0) AS total,
+                   COALESCE((SELECT SUM(message_count) FROM daily_user_message_stats WHERE activity_date=?),0) AS day_count,
+                   (SELECT COUNT(*) FROM daily_user_message_stats WHERE activity_date=? AND message_count>0) AS users""",
+            (selected_date,selected_date),
         )).fetchone()
         top = await (await db.execute(
             """SELECT user_id, message_count AS count FROM daily_user_message_stats
@@ -366,6 +366,9 @@ async def current_member_ids(chat_id, api):
     method = getattr(api, {"group": "get_group_members_ids", "room": "get_room_members_ids"}.get(kind, ""), None)
     if method is None:
         return None
+    # Cache capability on the client, not membership data.
+    if getattr(api, "_neverland_listing_forbidden", False) is True:
+        return None
     ids, seen, cursor = set(), set(), None
     try:
         while True:
@@ -380,8 +383,14 @@ async def current_member_ids(chat_id, api):
             if cursor in seen:
                 return None
             seen.add(cursor)
-    except Exception:
-        logging.getLogger("linebot").warning("LINE 멤버 목록 조회 실패; 기록 기준으로 집계", exc_info=True)
+    except Exception as exc:
+        if str(getattr(exc, "status", "")) == "403":
+            try:
+                setattr(api, "_neverland_listing_forbidden", True)
+            except (AttributeError, TypeError):
+                pass
+            return None
+        logging.getLogger("linebot").warning("LINE 멤버 목록 조회 실패", exc_info=True)
         return None
 
 

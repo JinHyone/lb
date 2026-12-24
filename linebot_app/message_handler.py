@@ -178,10 +178,10 @@ async def format_stats(title, stats, source_type=None, chat_raw_id=None, api=Non
         f"👥 해당 날짜 활동 사용자  {stats['users']:,}명",
         f"🎯 그룹별 하루 최소 소통량: {configured_group_emoji_label()} · 남성 {MALE_DAILY_MIN_MESSAGES:,}개 / 여성 {FEMALE_DAILY_MIN_MESSAGES:,}개",
         "",
-        "👥 해당 날짜 전체 활동 사용자",
+        "👥 해당 날짜 활동 순위",
     ]
     if not stats["top"]:
-        lines.append("해당 날짜에 집계된 메시지가 없어요.")
+        lines.append("표시할 순위가 없어요.")
     else:
         medals = ["🥇", "🥈", "🥉"]
         for i, row in enumerate(stats["top"]):

@@ -249,3 +249,33 @@ class VerifiedActivityMemberTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('새 멤버 — 0개 / 10개',ctx.reply_parts[0])
         self.assertNotIn('left',ctx.reply_parts[0])
         self.assertNotIn('입퇴장',ctx.reply_parts[0])
+
+class RankingAggregateRegression(unittest.IsolatedAsyncioTestCase):
+    async def test_forbidden_listing_is_not_repeated(self):
+        class Forbidden(Exception):
+            status = 403
+        logger = Mock()
+        fn = isolated('services.py', 'current_member_ids', field=field,
+                      retry_read=lambda call: call(), logging=logger)
+        api = NS(get_group_members_ids=AsyncMock(side_effect=Forbidden()))
+        self.assertIsNone(await fn('group:G', api))
+        self.assertIsNone(await fn('group:G', api))
+        api.get_group_members_ids.assert_awaited_once()
+        logger.getLogger.assert_not_called()
+
+    async def test_aggregate_does_not_filter_members(self):
+        from contextlib import asynccontextmanager
+        from datetime import datetime, timedelta
+        from zoneinfo import ZoneInfo
+        db = NS(execute=AsyncMock(side_effect=[NS(fetchone=AsyncMock(return_value={'total':1000,'day_count':1000,'users':3})), NS(fetchall=AsyncMock(return_value=[{'user_id':'A','count':500},{'user_id':'B','count':300}]))]))
+        @asynccontextmanager
+        async def connect():
+            yield db
+        fn = isolated('services.py','statistics',datetime=datetime,timedelta=timedelta,ZoneInfo=ZoneInfo,settings=NS(timezone='Asia/Seoul'),db_connect=connect)
+        result=await fn(member_ids=['A','B'])
+        self.assertEqual(result['total'],1000)
+        self.assertEqual(result['day_count'],1000)
+        self.assertEqual(result['users'],3)
+        self.assertNotIn('ANY',db.execute.await_args_list[0].args[0])
+        self.assertIn('ANY',db.execute.await_args_list[1].args[0])
+        self.assertEqual([r['user_id'] for r in result['top']],['A','B'])
