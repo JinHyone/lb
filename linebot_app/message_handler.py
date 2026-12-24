@@ -281,7 +281,6 @@ async def handle_message(request: Request, event, api):
 
     parsed = parse_command(stripped)
     command = parsed.name
-    keyword_settings_argument = parsed.keyword_settings_argument
 
     # 방장/관리자는 상위 운영자이며, 부방장 및 일반 역할의 명령 권한은
     # bot_metadata의 role_permissions JSON 설정으로 개별 제어한다.
@@ -300,103 +299,7 @@ async def handle_message(request: Request, event, api):
             role_permissions = {}
     caller_role = next((r for r in ("방장", "관리자", "부방장", "여자", "남자미클", "남자노미클") if r in matched_roles), None)
     command_permissions = (role_permissions.get(caller_role, []) or []) if caller_role else []
-    can_use_admin_command = elevated_admin or command in command_permissions
-
-    # 키워드 반응 설정의 대기 세션은 관리자/대화방 단위로 저장되어 재시작 후에도 이어진다.
-    # 취소 명령은 대기 중에도 우선 처리한다.
-    if can_use_admin_command and command == "keyword_settings" and keyword_settings_argument.casefold() == "취소":
-        async with db_connect() as db:
-            await db.execute("DELETE FROM keyword_setup_sessions WHERE chat_id=? AND admin_user_id=?", (chat_id, user_id))
-            await db.execute("DELETE FROM keyword_setup_items WHERE chat_id=? AND admin_user_id=?", (chat_id, user_id))
-            await db.commit()
-        await send_response(api, event, [TextMessage(text="키워드 설정을 취소했어요.")])
-        return
-
-    if can_use_admin_command:
-        async with db_connect() as db:
-            setup_session = await (await db.execute(
-                "SELECT keyword, expected_count FROM keyword_setup_sessions WHERE chat_id=? AND admin_user_id=?",
-                (chat_id, user_id),
-            )).fetchone()
-        if setup_session and not (command == "keyword_settings" and keyword_settings_argument):
-            item_type = message_type
-            item_values = {"text_content": None, "sticker_package_id": None, "sticker_id": None, "image_data": None, "content_type": None}
-            if message_type == "text" and text and text.strip() and not text.strip().startswith("/"):
-                item_values["text_content"] = text.strip()
-            elif message_type == "sticker":
-                item_values["sticker_package_id"] = str(field(message, "package_id", "packageId", default="") or "")
-                item_values["sticker_id"] = str(field(message, "sticker_id", "stickerId", default="") or "")
-                if not item_values["sticker_package_id"] or not item_values["sticker_id"]:
-                    item_type = "unsupported"
-            elif message_type == "image":
-                if not PUBLIC_BASE_URL:
-                    item_type = "unsupported"
-                else:
-                    try:
-                        content = await request.app.state.line_blob_api.get_message_content(str(line_message_id))
-                        item_values["image_data"] = bytes(content)
-                        item_values["content_type"] = "image/jpeg"
-                    except Exception:
-                        log.exception("키워드 설정용 사진을 가져오지 못했습니다.")
-                        item_type = "unsupported"
-            else:
-                item_type = "unsupported"
-
-            if item_type != "unsupported":
-                async with db_connect() as db:
-                    count_row = await (await db.execute(
-                        "SELECT COUNT(*) AS n FROM keyword_setup_items WHERE chat_id=? AND admin_user_id=?",
-                        (chat_id, user_id),
-                    )).fetchone()
-                    position = int(count_row["n"]) + 1
-                    await db.execute(
-                        """INSERT INTO keyword_setup_items
-                           (chat_id,admin_user_id,position,item_type,text_content,sticker_package_id,sticker_id,image_data,content_type)
-                           VALUES(?,?,?,?,?,?,?,?,?)""",
-                        (chat_id, user_id, position, item_type, item_values["text_content"],
-                         item_values["sticker_package_id"], item_values["sticker_id"],
-                         item_values["image_data"], item_values["content_type"]),
-                    )
-                    count_row = await (await db.execute(
-                        "SELECT COUNT(*) AS n FROM keyword_setup_items WHERE chat_id=? AND admin_user_id=?",
-                        (chat_id, user_id),
-                    )).fetchone()
-                    collected = int(count_row["n"])
-                    expected = int(setup_session["expected_count"])
-                    keyword = setup_session["keyword"]
-                    if collected >= expected:
-                        await db.execute("DELETE FROM keyword_reaction_items WHERE chat_id=? AND keyword=?", (chat_id, keyword))
-                        await db.execute(
-                            "INSERT INTO keyword_reactions(chat_id,keyword,updated_at) VALUES(?,?,?) ON CONFLICT(chat_id,keyword) DO UPDATE SET updated_at=excluded.updated_at",
-                            (chat_id, keyword, iso_now()),
-                        )
-                        staged = await (await db.execute(
-                            "SELECT * FROM keyword_setup_items WHERE chat_id=? AND admin_user_id=? ORDER BY position",
-                            (chat_id, user_id),
-                        )).fetchall()
-                        for staged_item in staged:
-                            media_key = secrets.token_urlsafe(24) if staged_item["item_type"] == "image" else None
-                            await db.execute(
-                                """INSERT INTO keyword_reaction_items
-                                   (media_key,chat_id,keyword,position,item_type,text_content,sticker_package_id,sticker_id,image_data,content_type)
-                                   VALUES(?,?,?,?,?,?,?,?,?,?)""",
-                                (media_key, chat_id, keyword, staged_item["position"], staged_item["item_type"],
-                                 staged_item["text_content"], staged_item["sticker_package_id"], staged_item["sticker_id"],
-                                 staged_item["image_data"], staged_item["content_type"]),
-                            )
-                        await db.execute("DELETE FROM keyword_setup_items WHERE chat_id=? AND admin_user_id=?", (chat_id, user_id))
-                        await db.execute("DELETE FROM keyword_setup_sessions WHERE chat_id=? AND admin_user_id=?", (chat_id, user_id))
-                    await db.commit()
-                if collected >= expected:
-                    response_text = f"✅ 키워드 '{keyword}'의 반응 메시지 {expected}개를 저장했어요."
-                else:
-                    response_text = f"📥 {keyword} 반응 메시지 {collected}/{expected}개 저장 완료예요. 다음 메시지를 보내 주세요."
-            else:
-                response_text = "⚠️ 텍스트, 사진 또는 LINE 스티커만 설정할 수 있어요. 이 메시지는 개수에 포함하지 않았어요."
-                if message_type == "image" and not PUBLIC_BASE_URL:
-                    response_text += " 사진 저장에는 공개 HTTPS 주소를 가리키는 PUBLIC_BASE_URL 환경변수가 필요해요."
-            await send_response(api, event, [TextMessage(text=response_text)])
-            return
+    # Legacy keyword setup sessions are inactive; saved reactions remain available.
 
     if message_type != "text" or not text:
         return
@@ -995,9 +898,9 @@ async def _command_permission_settings(context: CommandContext) -> CommandResult
     reply_parts = context.reply_parts
     claim = context.claim
     if not permission_settings_argument:
-        lines = ["🔐 직급별 명령어 권한", "━━━━━━━━━━━━━━", "사용법: /권한설정 직급 명령어 허용|차단", "예: /권한설정 부방장 경고 허용", "", "설정 가능한 직급: 부방장, 여자, 남자미클, 남자노미클", "명령어: 경고, 경고주의, 소통미달, 소통설정, 키워드, 입퇴장, 데이터베이스"]
+        lines = ["🔐 직급별 명령어 권한", "━━━━━━━━━━━━━━", "사용법: /권한설정 직급 명령어 허용|차단", "예: /권한설정 부방장 경고 허용", "", "설정 가능한 직급: 부방장, 여자, 남자미클, 남자노미클", "명령어: 경고, 경고주의, 소통미달, 소통설정, 입퇴장, 데이터베이스"]
         for role_name in ("부방장", "여자", "남자미클", "남자노미클"):
-            granted = role_permissions.get(role_name, [])
+            granted = [key for key in role_permissions.get(role_name, []) if key != "keyword_settings"]
             lines.append(f"\n{role_name}: " + (", ".join(granted) if granted else "허용된 명령어 없음"))
         reply_parts.append("\n".join(lines))
     else:
@@ -1401,7 +1304,6 @@ COMMAND_HANDLERS = {
     'role_settings': _command_role_settings,
     'permission_settings': _command_permission_settings,
     'activity_settings': _command_activity_settings,
-    'keyword_settings': _command_keyword_settings,
     'low_activity': _command_low_activity,
     'warning_alerts': _command_warning_alerts,
     'warnings': _command_warnings,
