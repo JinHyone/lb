@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import logging
 import re
 import json
@@ -455,6 +455,16 @@ async def execute_command(context: CommandContext) -> CommandResult:
         if usage:
             context.reply_parts.append(usage)
         return CommandResult(claim=context.claim)
+    # Resolve search selections only after the original permission check.
+    from linebot_app.command_registry import search_target_number
+    number = search_target_number(command, context.stripped)
+    if number is not None and not context.targets:
+        from linebot_app.services import selected_user
+        selected = await selected_user(context.chat_id, context.user_id, number)
+        if not selected:
+            context.reply_parts.append("검색 번호가 없거나 만료됐어요. /검색 닉네임으로 다시 검색해 주세요.")
+            return CommandResult(claim=context.claim)
+        context = replace(context, targets=[selected['user_id']])
     handler = COMMAND_HANDLERS.get(route)
     if handler is None:
         return CommandResult(claim=context.claim)
@@ -529,7 +539,7 @@ async def _command_user_search(context: CommandContext) -> CommandResult:
     else:
         found = await search_users(stripped.partition(" ")[2])
         await remember_results(chat_id,user_id,found)
-        reply_parts.append("\n".join(["닉네임 검색 · 5분간 /유저 번호 또는 /닉변 번호", *[f"{i}. {r['display_name'] or '이름 미확인'} · {r['last_seen'][:10]}" for i,r in enumerate(found[:20],1)], *(["검색어를 더 구체적으로 입력해 주세요."] if len(found)>20 else [])]) if found else "검색 결과가 없어요.")
+        reply_parts.append("\n".join(["닉네임 검색 · 5분간 태그 대신 번호 사용\n예: /유저 1, /닉변 1, /통계 1, /입퇴장 1, /경고 1, /경고 취소 1 (기존 권한 적용)", *[f"{i}. {r['display_name'] or '이름 미확인'} · {r['last_seen'][:10]}" for i,r in enumerate(found[:20],1)], *(["검색어를 더 구체적으로 입력해 주세요."] if len(found)>20 else [])]) if found else "검색 결과가 없어요.")
     return CommandResult(claim=claim)
 
 
@@ -650,7 +660,7 @@ async def _command_stats_user(context: CommandContext) -> CommandResult:
     if len(targets) != 1:
         reply_parts.append(
             "❌ 조회할 사용자를 정확히 한 명 멘션해 주세요.\n"
-            "사용법: /통계 @사용자"
+            "사용법: /통계 @사용자 또는 /통계 번호"
         )
     else:
         target_id = targets[0]
@@ -1171,7 +1181,7 @@ async def _command_warnings(context: CommandContext) -> CommandResult:
         cancel = bool(re.match(r"^/경고\s+취소(?:\s|$)", stripped))
         targets_for_warning = [target for target in targets if target != user_id]
         if len(targets_for_warning) != 1:
-            reply_parts.append("사용법: /경고 @사용자 또는 /경고 취소 @사용자\n대상 사용자를 LINE 멘션으로 지정해 주세요.")
+            reply_parts.append("사용법: /경고 @사용자 또는 /경고 번호\n취소: /경고 취소 @사용자 또는 /경고 취소 번호")
         else:
             target_id = targets_for_warning[0]
             if cancel:

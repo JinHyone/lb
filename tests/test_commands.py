@@ -202,3 +202,12 @@ class AutomaticUsageTests(unittest.TestCase):
         self.assertIn('/통계', usage_for('/통계 잘못된인수', admin=True))
         self.assertIsNone(usage_for('/데이터베이스 잘못된인수', admin=True))
         self.assertEqual(parse_command('/도움말 분석').name, 'help')
+
+class SearchTargetTests(unittest.TestCase):
+    def test_target_slots(self):
+        from linebot_app.command_registry import search_target_number
+        for text in ('/유저 2','/닉변 2','/통계 2','/입퇴장 2','/경고 2','/경고 취소 2'):
+            self.assertEqual(search_target_number(parse_command(text).name,text),2)
+        for text in ('/통계 -2','/입퇴장 전체','/경고','/성장 2','/2','/유저 @이름'):
+            self.assertIsNone(search_target_number(parse_command(text).name,text))
+        self.assertEqual(search_target_number('warnings','/경고 999'),0)

@@ -41,9 +41,9 @@ SETTINGS_ALIASES = {"본방": "/본방설정", "관리자방": "/관리자방설
 
 SECTIONS = {
     "개인": [("personal", f"{cmd} — {desc}") for cmd,desc in COMMANDS.items()],
-    '통계': [('stats me','/통계 나 — 내 채팅 통계'), ('stats','/통계 — 본방 누적 통계 (순위는 현재 참여자)'), ('stats user','/통계 @사용자 — 개인 통계'), ('stats day','/통계 -7 — 7일 전 통계 (최대 365일)'), ('stats all','/통계 전체 — 본방 전체 통계 (순위는 현재 참여자)'), ('stats group','/통계 대화방 — 대화방별 통계')],
-    '분석': [('user_search','/검색 닉네임 — 현재·과거 닉네임 검색 (번호 선택 5분)'), ('user_report','/유저 @사용자 또는 /유저 번호 — 사용자 정보'), ('nickname_report','/닉변 @사용자 또는 /닉변 번호 — 전체 방의 닉네임 변경 15건'), ('weekly_report','/분석 — 이번 주 활동 분석'), ('weekly_report','/분석 지난주 — 지난주 활동'), ('weekly_report','/분석 이번주 — 이번 주 활동'), ('weekly_report','/분석 한달 — 최근 30일'), ('activity_report','/분석 시간대 — 최근 7일'), ('activity_report','/분석 시간대 30 — 기간 지정 (1~90일)')],
-    '관리': [('warnings','/경고 @사용자 — 경고 부여'), ('warnings','/경고 취소 @사용자 — 경고 취소'), ('warnings','/경고 — 경고 현황'), ('warning_alerts','/경고주의 — 기준 도달 조회'), ('low_activity','/소통미달 · /소통미달 -1 — 본방 오늘·어제 참여자 미달'), ('activity_settings','/설정 소통 — 소통 기준 설정'), ('membership','/입퇴장 — 본방 기록'), ('membership','/입퇴장 전체 — 전체 방 기록'), ('membership','/입퇴장 @사용자 — 사용자별 전체 방 기록')],
+    '통계': [('stats me','/통계 나 — 내 채팅 통계'), ('stats','/통계 — 본방 누적 통계 (순위는 현재 참여자)'), ('stats user','/통계 @사용자 또는 /통계 번호 — 개인 통계'), ('stats day','/통계 -7 — 7일 전 통계 (최대 365일)'), ('stats all','/통계 전체 — 본방 전체 통계 (순위는 현재 참여자)'), ('stats group','/통계 대화방 — 대화방별 통계')],
+    '분석': [('user_search','/검색 닉네임 — 현재·과거 닉네임 검색 (태그 대신 번호 사용, 5분)'), ('user_report','/유저 @사용자 또는 /유저 번호 — 사용자 정보'), ('nickname_report','/닉변 @사용자 또는 /닉변 번호 — 전체 방의 닉네임 변경 15건'), ('weekly_report','/분석 — 이번 주 활동 분석'), ('weekly_report','/분석 지난주 — 지난주 활동'), ('weekly_report','/분석 이번주 — 이번 주 활동'), ('weekly_report','/분석 한달 — 최근 30일'), ('activity_report','/분석 시간대 — 최근 7일'), ('activity_report','/분석 시간대 30 — 기간 지정 (1~90일)')],
+    '관리': [('warnings','/경고 @사용자 또는 /경고 번호 — 경고 부여'), ('warnings','/경고 취소 @사용자 또는 /경고 취소 번호 — 경고 취소'), ('warnings','/경고 — 경고 현황'), ('warning_alerts','/경고주의 — 기준 도달 조회'), ('low_activity','/소통미달 · /소통미달 -1 — 본방 오늘·어제 참여자 미달'), ('activity_settings','/설정 소통 — 소통 기준 설정'), ('membership','/입퇴장 — 본방 기록'), ('membership','/입퇴장 전체 — 전체 방 기록'), ('membership','/입퇴장 @사용자 또는 /입퇴장 번호 — 사용자별 전체 방 기록')],
     '설정': [('settings_overview','/설정 — 현재 설정'), ('main_room_settings','/설정 본방 · /설정 본방 해제'), ('admin_report_room','/설정 관리자방 · /설정 관리자방 해제'), ('weekly_report','/설정 주간보고 켜기 · /설정 주간보고 끄기'), ('role_settings','/설정 역할 — 역할 이모티콘'), ('permission_settings','/설정 권한 — 직급별 권한'), ('welcome_settings','/설정 환영 — 현재 방 환영 메시지'), ('welcome_settings','/설정 환영 문구 {이름}님, 환영합니다!'), ('welcome_settings','/설정 환영 켜기 · /설정 환영 끄기 · /설정 환영 초기화')],
 }
 
@@ -73,7 +73,7 @@ ARGUMENT_RULES = (
     ("help", r"/도움말(?:\s+.+)?", None, False),
     ("settings_overview", r"/설정(?:\s+.+)?", None, False),
     ("stats day", r"/통계\s+-(\d+)", "stats_day_offset", True),
-    ("stats user", r"/통계\s+@.+", None, False),
+    ("stats user", r"/통계\s+(?:@.+|[0-9]+)", None, False),
     ("warnings", r"/경고(?:\s[\s\S]*|$)", None, False),
     ("low_activity", r"/소통미달(?:\s+-(\d+))?", "low_activity_offset", True),
     ("membership", r"/입퇴장(?:\s+(.+))?", None, False),
@@ -215,3 +215,14 @@ def usage_for(text, *, admin=False, granted=()):
                if key not in HIDDEN and command_allowed(key, admin=admin, granted=granted)
                and re.match(re.escape(head) + r"(?:\s|$)", line, re.IGNORECASE)]
     return "\n".join(["명령어 검색", *matches]) if matches else None
+
+
+def search_target_number(command, text):
+    """Only explicit target slots accept a search result number."""
+    patterns = {"user_report": r"/유저", "nickname_report": r"/닉변", "stats user": r"/통계", "membership": r"/입퇴장", "warnings": r"/경고(?:\s+취소)?"}
+    pattern = patterns.get(command)
+    match = re.fullmatch(pattern + r"\s+([0-9]+)", text) if pattern else None
+    if not match:
+        return None
+    digits = match.group(1)
+    return int(digits) if len(digits) <= 2 else 0
