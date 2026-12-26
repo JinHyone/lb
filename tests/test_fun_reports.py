@@ -83,3 +83,27 @@ class ConversationalStopwordTests(unittest.TestCase):
         from linebot_app.fun_reports import keyword_terms
         with patch('linebot_app.fun_reports.keyword_tokens',return_value=['그래','다들 게임','게임','HELLO','Python']):
             self.assertEqual(keyword_terms('그래 게임',dictionary=('그래',)), {'게임','python'})
+
+
+class NoiseFilteringTests(unittest.TestCase):
+    def test_noise_and_topics(self):
+        from linebot_app.fun_reports import keyword_analysis, is_topic_message, keyword_terms
+        with patch('linebot_app.fun_reports._kiwi',return_value=None):
+            noise=['ㅋㅋㅋㅋ ㅎㅎ', '내가 나도 다들 그래 이제 나는 그럼 등등',
+                   '네네 알겠어요 감사합니다', 'https://example.com/test', 'ㅠㅠㅠ', '응응 어어']
+            for text in noise:
+                self.assertFalse(is_topic_message(text), text)
+                self.assertEqual(keyword_terms(text), set(), text)
+            self.assertTrue(is_topic_message('게임을 ㅋㅋ'))
+            self.assertTrue(is_topic_message('영화'))
+            result=keyword_analysis([('a',t) for t in noise]+[('b','게임을 ㅋㅋ'),('c','게임')])
+            self.assertEqual(result['items'],[('게임',2)])
+            self.assertEqual(result['summary'][0],('분석 메시지','2개'))
+
+    def test_index_matches_filtered_direct(self):
+        from linebot_app.keyword_index import tokenize_batch
+        with patch('linebot_app.fun_reports._kiwi',return_value=None):
+            done, counts=tokenize_batch([(1,'a','그래 이제 ㅋㅋ','2026-12-24T10:00:00+00:00'),
+                                        (2,'b','게임','2026-12-24T10:00:00+00:00')],{'excluded':[],'dictionary':[]})
+        self.assertEqual(len(done),2)
+        self.assertEqual(sum(n for (_,uid,w),n in counts.items() if not w),1)

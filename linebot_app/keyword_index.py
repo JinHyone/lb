@@ -7,13 +7,13 @@ from collections import Counter
 from datetime import datetime, timedelta, time, timezone
 from zoneinfo import ZoneInfo
 from .config import settings
-from .fun_reports import db_connect, keyword_settings, keyword_terms, _clean, rank_keywords
+from .fun_reports import db_connect, keyword_settings, keyword_terms, _clean, rank_keywords, is_topic_message
 
 log = logging.getLogger(__name__)
 BATCH = 200
 
 def signature(config):
-    return hashlib.sha256(json.dumps(['v2',settings.timezone,config],sort_keys=True).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(['v3-noise-filter',settings.timezone,config],sort_keys=True).encode()).hexdigest()
 
 def bound(day):
     return datetime.combine(day,time.min,tzinfo=ZoneInfo(settings.timezone)).astimezone(timezone.utc).isoformat()
@@ -24,7 +24,7 @@ def tokenize_batch(rows, config):
         day=datetime.fromisoformat(stamp).astimezone(ZoneInfo(settings.timezone)).date()
         done.append((mid,day))
         text=_clean(text)
-        if not text.strip(): continue
+        if not is_topic_message(text): continue
         uid=uid or ''
         counts[day,uid,'']+=1
         for word in keyword_terms(text,tuple(config['excluded']),tuple(config['dictionary'])):

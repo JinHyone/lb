@@ -34,6 +34,17 @@ def _kiwi(dictionary=()):
 
 _SUFFIX = re.compile(r'(?:에서는|에게는|으로는|이라도|에는|에서|에게|한테|까지|부터|으로|처럼|보다|이라|인데|이랑|하고|했어요|했어|하는데|합니다|하다|하는|했지|이야|이라서|은|는|이|가|을|를|에|도|와|과|랑|로)$')
 
+# Analysis-only filtering. Raw messages and chat/XP totals remain unchanged.
+STOP.update("""아 그렇습니다 그렇습니다만 그렇잖아 그렇잖아요 그렇고 그렇지만 그러면은 그랬다 그랬지 그랬네 그랬어요 그래요 그래도 그래야 그래가지고 그렇다면 그렇다고 그렇지요 그랬는데 이러다 이러면 이러니까 이러고 저러고 아무튼간에 아무래도 아무튼요 하긴 하긴해 맞아맞아 맞아요 맞네 맞다 맞지맞지 알았어요 알겠어요 알겠습니다 모르겠어요 감사해 감사합니다 고마워 고마워요 고맙습니다 죄송합니다 미안해 미안합니다 수고 수고해 수고했어 수고하세요 안녕히 잘자 잘자요 굿밤 굿모닝 안뇽 하이 바이 넵 넹 네에 네엡 오케이 오키 오키도키 헐헐 우와 와우 대박 헐 진심 레알 ㄹㅇ ㅇㅇ ㅇㅋ ㄱㄱ ㅊㅋ ㅋㅋ ㅎㅎ ㅠㅠ ㅜㅜ""".split())
+# Remove conversational forms before and after morphological normalization.
+_FILLER_PATTERN = re.compile(r'^(?:[ㅋㅎㅠㅜㅡㅇ]+|(?:아|어|오|와|음|흠|응|네|넹|넵|예|ㅇ|ㅋ|ㅎ){2,}|(?:ha|he|lol|lmao)+)$', re.I)
+_REACTION = re.compile(r'^(?:그러|그랬|그렇|이러|저러|맞았|맞는|맞을|알겠|알았|모르겠|괜찮|감사합|고마워|죄송합|미안하|수고했|수고하)(?:다|어|어어|어요|아요|네요|네|지|죠|군|구나|습니다|는데|지만|다고|나|요|해|했어|했다|해요|했어요)?$')
+_PARTICLES = re.compile(r'(?:으로부터|에게서는|에서는|으로는|에게는|이라는|이라고|이랑은|이라도|까지는|부터는|에는|에서|에게|한테|까지|부터|으로|처럼|보다|인데|이랑|하고|은|는|이|가|을|를|에|도|와|과|랑|로)$')
+
+def _noise(word):
+    w=unicodedata.normalize('NFKC',word).lower().strip()
+    return not w or w in STOP or bool(_FILLER_PATTERN.fullmatch(w) or _REACTION.fullmatch(w))
+
 def keyword_tokens(text, dictionary=()):
     analyzer = _kiwi(dictionary)
     if analyzer is not None:
@@ -52,35 +63,58 @@ def keyword_tokens(text, dictionary=()):
 def _fallback_tokens(text):
     words=[]
     for w in re.findall(r'[가-힣]{2,}|[A-Za-z]{2,}',text):
-        if w.lower() in STOP: continue
-        # Conservative fallback: remove at most one suffix, retaining two syllables.
-        m=_SUFFIX.search(w)
-        if m and m.start()>=2: w=w[:m.start()]
-        words.append(w)
+        w=w.lower()
+        if _noise(w): continue
+        m=_PARTICLES.search(w)
+        if m and m.start()>=2:
+            w=w[:m.start()]
+        if not _noise(w): words.append(w)
     return words
 
 def _clean(text):
     text=unicodedata.normalize('NFKC',text or '').strip()
     if text.startswith('/'): return ''
-    return re.sub(r'https?://\S+|www\.\S+|\S+@\S+|@\S+|\d[\d\s-]{5,}|[ㄱ-ㅎㅏ-ㅣ]+', ' ',text)
+    text=re.sub(r'https?://\S+|www\.\S+|\S+@\S+|@\S+|\d[\d\s-]{5,}', ' ',text, flags=re.I)
+    text=re.sub(r'[ㄱ-ㅎㅏ-ㅣᄀ-ᇿ]+', ' ',text)
+    return text.strip()
+
+def is_topic_message(text):
+    """Exclude filler-only messages from keyword analysis denominators."""
+    clean=_clean(text)
+    tokens=re.findall(r'[가-힣]+|[A-Za-z]+',clean)
+    for token in tokens:
+        if _noise(token): continue
+        normalized=token.lower()
+        match=_PARTICLES.search(normalized)
+        if match and match.start()>=2: normalized=normalized[:match.start()]
+        if len(normalized)>=2 and not _noise(normalized):
+            return True
+    return False
 
 def keyword_terms(text, excluded=(), dictionary=()):
-    blocked=STOP | {unicodedata.normalize("NFKC", w).strip().lower() for w in excluded}
+    blocked={unicodedata.normalize('NFKC', w).strip().lower() for w in excluded}
+    text=_clean(text)
     words=keyword_tokens(text,dictionary) if dictionary else keyword_tokens(text)
     words += [w for w in dictionary if re.search(r"(?<![가-힣A-Za-z])"+re.escape(w),text,re.I)]
-    return {w.lower() for w in words if 2<=len(w)<=80 and not any(part in blocked for part in w.lower().split())}
+    result=set()
+    for word in words:
+        w=word.lower().strip()
+        parts=w.split()
+        if not 2<=len(w)<=80 or any(_noise(part) or part in blocked for part in parts) or w in blocked: continue
+        result.add(w)
+    return result
 
 def keyword_analysis(records, previous=(), excluded=(), dictionary=()):
     counts=Counter(); users={}; baseline=Counter(); total=0; prev_total=0; participants=set()
     for uid,text in records:
         text=_clean(text)
-        if not text.strip(): continue
+        if not is_topic_message(text): continue
         total+=1; participants.add(uid)
         for w in keyword_terms(text, excluded, dictionary):
             counts[w]+=1; users.setdefault(w,set()).add(uid)
     for _,text in previous:
         text=_clean(text)
-        if not text.strip(): continue
+        if not is_topic_message(text): continue
         prev_total+=1
         baseline.update(keyword_terms(text, excluded, dictionary))
     return rank_keywords(counts, {w:len(u) for w,u in users.items()}, baseline, total, prev_total, len(participants))
