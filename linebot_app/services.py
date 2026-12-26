@@ -395,18 +395,19 @@ async def current_member_ids(chat_id, api):
 
 
 async def low_activity_users(chat_id: str, day_offset: int = 0, member_ids=None):
-    """Membership at day end (today: now); infer unknown history from recorded evidence."""
+    """Only current main-room members; historical dates also require day-end evidence."""
     now = datetime.now(ZoneInfo(settings.timezone))
     selected_date = now.date() - timedelta(days=day_offset)
     local_start = datetime.combine(selected_date, datetime.min.time(), tzinfo=ZoneInfo(settings.timezone))
     start_utc = local_start.astimezone(timezone.utc).isoformat()
     end_utc = (local_start + timedelta(days=1)).astimezone(timezone.utc).isoformat()
-    cutoff = min(end_utc, now.astimezone(timezone.utc).isoformat())
+    now_utc = now.astimezone(timezone.utc).isoformat()
+    cutoff = min(end_utc, now_utc)
     async with db_connect() as db:
         rows = await (await db.execute(
             """WITH candidates AS (
                    SELECT user_id FROM messages WHERE chat_id=? AND user_id IS NOT NULL AND created_at<?
-                   UNION SELECT user_id FROM membership_events WHERE chat_id=?
+                   UNION SELECT user_id FROM membership_events WHERE chat_id=? AND occurred_at<?
                    UNION SELECT unnest(?::text[])
                ), latest AS (
                    SELECT DISTINCT ON (user_id) user_id,event_type
@@ -418,6 +419,13 @@ async def low_activity_users(chat_id: str, day_offset: int = 0, member_ids=None)
                    ORDER BY user_id,occurred_at,id
                ), observed AS (
                    SELECT DISTINCT user_id FROM messages WHERE chat_id=? AND created_at<?
+               ), current_latest AS (
+                   SELECT DISTINCT ON (user_id) user_id,event_type,occurred_at
+                   FROM membership_events WHERE chat_id=? AND occurred_at<?
+                   ORDER BY user_id,occurred_at DESC,id DESC
+               ), current_observed AS (
+                   SELECT user_id,MAX(created_at) AS last_message
+                   FROM messages WHERE chat_id=? AND user_id IS NOT NULL AND created_at<? GROUP BY user_id
                ), daily AS (
                    SELECT user_id, COUNT(*) AS day_count FROM messages
                    WHERE chat_id=? AND created_at>=? AND created_at<? GROUP BY user_id
@@ -425,15 +433,22 @@ async def low_activity_users(chat_id: str, day_offset: int = 0, member_ids=None)
                SELECT c.user_id, COALESCE(daily.day_count,0) AS day_count
                FROM candidates c LEFT JOIN latest l USING(user_id)
                LEFT JOIN following f USING(user_id) LEFT JOIN observed o USING(user_id)
+               LEFT JOIN current_latest cl USING(user_id)
+               LEFT JOIN current_observed co USING(user_id)
                LEFT JOIN daily USING(user_id)
-               WHERE CASE WHEN ?::boolean THEN c.user_id=ANY(?::text[])
-                          WHEN l.event_type IS NOT NULL THEN l.event_type='joined'
-                          WHEN f.event_type IS NOT NULL THEN f.event_type='left'
-                          ELSE o.user_id IS NOT NULL END
+               WHERE (CASE WHEN ?::boolean THEN c.user_id=ANY(?::text[])
+                           WHEN cl.event_type='joined' THEN TRUE
+                           WHEN cl.event_type='left' THEN COALESCE(co.last_message>cl.occurred_at,FALSE)
+                           ELSE co.user_id IS NOT NULL END)
+                 AND (CASE WHEN ?::boolean THEN TRUE
+                           WHEN l.event_type IS NOT NULL THEN l.event_type='joined'
+                           WHEN f.event_type IS NOT NULL THEN f.event_type='left'
+                           ELSE o.user_id IS NOT NULL END)
                ORDER BY day_count,c.user_id""",
-            (chat_id, cutoff, chat_id, member_ids or [], chat_id, cutoff,
-             chat_id, cutoff, chat_id, cutoff, chat_id, start_utc, end_utc,
-             day_offset == 0 and member_ids is not None, member_ids or []),
+            (chat_id, now_utc, chat_id, now_utc, member_ids or [], chat_id, cutoff,
+             chat_id, cutoff, chat_id, cutoff, chat_id, now_utc, chat_id, now_utc,
+             chat_id, start_utc, cutoff, member_ids is not None, member_ids or [],
+             day_offset == 0),
         )).fetchall()
     return selected_date.isoformat(), rows
 

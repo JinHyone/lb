@@ -191,7 +191,7 @@ class MainRoomLowActivityTests(unittest.IsolatedAsyncioTestCase):
             yield object()
         for main in ('group:MAIN', 'room:MAIN', None):
             with self.subTest(main=main):
-                lookup = AsyncMock(return_value=('2026-12-24', [{'user_id':'U1','day_count':2}]))
+                lookup = AsyncMock(return_value=('2026-12-24', [{'user_id':'departed','day_count':0},{'user_id':'U1','day_count':2}]))
                 profile = AsyncMock(return_value='테스트')
                 fn = isolated('message_handler.py', '_command_low_activity', db_connect=db_connect,
                     reports=NS(meta=AsyncMock(return_value=main)), low_activity_users=lookup, current_member_ids=AsyncMock(return_value=["U1"]),
@@ -201,10 +201,11 @@ class MainRoomLowActivityTests(unittest.IsolatedAsyncioTestCase):
                 ctx=NS(api=object(), chat_id='group:ADMIN', parsed=NS(low_activity_offset=1), reply_parts=[], claim=None)
                 await fn(ctx)
                 if main:
-                    lookup.assert_awaited_once_with(main,1,None)
+                    lookup.assert_awaited_once_with(main,1,["U1"])
                     profile.assert_awaited_once_with(main.split(':')[0], 'MAIN', 'U1', ctx.api)
                     self.assertIn('본방',ctx.reply_parts[0])
                     self.assertIn('2개 / 10개',ctx.reply_parts[0])
+                    self.assertNotIn('0개 / 10개',ctx.reply_parts[0])
                 else:
                     lookup.assert_not_awaited()
                     profile.assert_not_awaited()
@@ -244,11 +245,14 @@ class VerifiedActivityMemberTests(unittest.IsolatedAsyncioTestCase):
             display_name_for=AsyncMock(side_effect=AssertionError('cache used')),
             classify_user_group=lambda name: ('남성',10) if name else None,
             MALE_GROUP_EMOJIS=['M'], FEMALE_GROUP_EMOJIS=['F'], MALE_DAILY_MIN_MESSAGES=10, FEMALE_DAILY_MIN_MESSAGES=5)
-        ctx=NS(api=object(), parsed=NS(low_activity_offset=0), reply_parts=[], claim=None)
-        await fn(ctx)
-        self.assertIn('새 멤버 — 0개 / 10개',ctx.reply_parts[0])
-        self.assertNotIn('left',ctx.reply_parts[0])
-        self.assertNotIn('입퇴장',ctx.reply_parts[0])
+        for offset in (0, 1, 7):
+            with self.subTest(offset=offset):
+                fn.__globals__['verified_member_name'].side_effect = [None, '새 멤버']
+                ctx=NS(api=object(), parsed=NS(low_activity_offset=offset), reply_parts=[], claim=None)
+                await fn(ctx)
+                self.assertIn('새 멤버 — 0개 / 10개',ctx.reply_parts[0])
+                self.assertNotIn('left',ctx.reply_parts[0])
+                self.assertNotIn('입퇴장',ctx.reply_parts[0])
 
 class RankingAggregateRegression(unittest.IsolatedAsyncioTestCase):
     async def test_forbidden_listing_is_not_repeated(self):
@@ -279,3 +283,69 @@ class RankingAggregateRegression(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('ANY',db.execute.await_args_list[0].args[0])
         self.assertIn('ANY',db.execute.await_args_list[1].args[0])
         self.assertEqual([r['user_id'] for r in result['top']],['A','B'])
+
+
+class MainRoomWarningsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_all_warning_actions_use_main_room(self):
+        import re
+        from contextlib import asynccontextmanager
+        for command in ('/경고','/경고 @대상','/경고 1','/경고 취소 @대상','/경고 취소 1','/경고주의'):
+            for main in ('group:MAIN','room:MAIN',None):
+                with self.subTest(command=command,main=main):
+                    db=NS(execute=AsyncMock(return_value=NS(fetchall=AsyncMock(return_value=[{'target_id':'U1','n':3}]))),commit=AsyncMock())
+                    @asynccontextmanager
+                    async def connect():
+                        yield db
+                    meta=AsyncMock(return_value=main)
+                    name=AsyncMock(return_value='대상')
+                    count=AsyncMock(return_value=3)
+                    cancel=AsyncMock(return_value={'id':1})
+                    fn=isolated('message_handler.py','_command_warning_alerts' if command=='/경고주의' else '_command_warnings',
+                        db_connect=connect,reports=NS(meta=meta),display_name_for=name,warning_count=count,
+                        cancel_latest_warning=cancel,iso_now=lambda:'now',re=re,WARNING_ALERT_THRESHOLD=3)
+                    ctx=NS(api=object(),chat_id='group:ADMIN',user_id='admin',stripped=command,targets=['U1'],reply_parts=[],claim=None)
+                    await fn(ctx)
+                    meta.assert_awaited_once_with(db,'main_stats_room')
+                    if main is None:
+                        db.execute.assert_not_awaited()
+                        cancel.assert_not_awaited()
+                        count.assert_not_awaited()
+                        name.assert_not_awaited()
+                        self.assertIn('/설정 본방',ctx.reply_parts[0])
+                        continue
+                    name.assert_awaited_once_with(main.split(':')[0],'MAIN','U1',ctx.api)
+                    if '취소' in command:
+                        cancel.assert_awaited_once_with(db,main,'U1','admin','now')
+                        count.assert_awaited_once_with(main,'U1')
+                    else:
+                        sql,params=db.execute.call_args.args
+                        self.assertEqual(params[0],main)
+                        if command not in ('/경고','/경고주의'):
+                            self.assertIn('INSERT INTO moderation_warnings',sql)
+                            count.assert_awaited_once_with(main,'U1')
+                        else:
+                            self.assertIn('active=TRUE',sql)
+                            self.assertIn('본방',ctx.reply_parts[0])
+
+class LowActivityMembershipSQLTests(unittest.IsolatedAsyncioTestCase):
+    async def test_current_membership_filter_for_every_date(self):
+        from contextlib import asynccontextmanager
+        from datetime import datetime,timedelta,timezone
+        from zoneinfo import ZoneInfo
+        db=NS(execute=AsyncMock(return_value=NS(fetchall=AsyncMock(return_value=[]))))
+        @asynccontextmanager
+        async def connect():
+            yield db
+        fn=isolated('services.py','low_activity_users',datetime=datetime,timedelta=timedelta,timezone=timezone,
+                    ZoneInfo=ZoneInfo,settings=NS(timezone='Asia/Seoul'),db_connect=connect)
+        for offset in (0,1,7):
+            for ids in (None,[],['U1']):
+                with self.subTest(offset=offset,ids=ids):
+                    await fn('group:MAIN',offset,ids)
+                    sql,params=db.execute.call_args.args
+                    self.assertEqual(sql.count('?'),len(params))
+                    self.assertIn('cl.event_type=\'left\'',sql)
+                    self.assertIn('c.user_id=ANY(?::text[])',sql)
+                    self.assertEqual(params[-3:],(ids is not None,ids or [],offset==0))
+                    self.assertEqual(params[1],params[12])
+                    self.assertLessEqual(params[16],params[1])

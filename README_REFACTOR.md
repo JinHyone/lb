@@ -259,3 +259,9 @@ Totals, activity counts, trends and concentration retain departed users. Only ra
 
 ### Keyword quality update
 Keyword rankings use distinct message counts, distinct author counts and previous-period inverse frequency. Kiwi remains optional; fallback strips common Korean endings heuristically. Analysis runs off the event loop. Install kiwipiepy separately if a compatible wheel is available; fallback is not full morphological analysis. No schema changes.
+
+
+### 본방 경고 및 소통미달 현재 참여자 통합
+- LINE 경고 부여, 취소, 현황, 경고주의는 실행 방에 관계없이 설정된 본방의 경고만 사용한다. 웹 관리자 경고와 같은 저장 범위를 사용하며 기존 권한, 검색 번호, 경고 기록은 유지한다. 이전에 본방 외 방에 저장된 경고는 자동 이동하지 않는다.
+- 소통미달은 오늘뿐 아니라 과거 날짜 조회에도 현재 본방 멤버 필터를 적용한다. 과거 조회는 해당 날짜 종료 시점에 참여한 것으로 확인되는 현재 멤버만 대상으로 한다. 멤버 목록 API가 제한되면 최신 입퇴장/채팅 기록으로 후보를 좁힌 뒤 본방 프로필을 직접 검증한다. 404는 제외하며 캐시 닉네임으로 참여 여부를 판정하지 않는다. 확인할 수 없는 무채팅 멤버와 오래된 참여 기록은 API/기록 제한으로 누락될 수 있다.
+- 누적 채팅, 경험치, 통계, 과거 경고 기록 및 DB 스키마는 변경하지 않는다.

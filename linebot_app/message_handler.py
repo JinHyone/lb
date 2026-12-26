@@ -1061,7 +1061,7 @@ async def verified_member_name(source_type, raw_chat_id, user_id, api):
         profile = await retry_read(lambda: method(raw_chat_id, user_id))
         return field(profile, "display_name", "displayName")
     except Exception as exc:
-        if getattr(exc, "status", None) == 404:
+        if str(getattr(exc, "status", "")) == "404":
             return None
         raise
 
@@ -1080,7 +1080,7 @@ async def _command_low_activity(context: CommandContext) -> CommandResult:
             reply_parts.append("본방을 먼저 설정해 주세요. (/설정 본방)")
             return CommandResult(claim=claim)
         source_type, _, raw_chat_id = main.partition(":")
-        member_ids = await current_member_ids(main, api) if low_activity_offset == 0 else None
+        member_ids = await current_member_ids(main, api)
         selected_date, rows = await low_activity_users(main, low_activity_offset, member_ids)
         title = f"📉 {selected_date} 본방 소통량 미달 사용자"
         lines = [
@@ -1088,9 +1088,12 @@ async def _command_low_activity(context: CommandContext) -> CommandResult:
             f"기준: {', '.join(MALE_GROUP_EMOJIS)} 남성 {MALE_DAILY_MIN_MESSAGES:,}개 / {', '.join(FEMALE_GROUP_EMOJIS)} 여성 {FEMALE_DAILY_MIN_MESSAGES:,}개 미만", ""
         ]
         below_threshold = []
+        current_ids = None if member_ids is None else set(member_ids)
         for row in rows:
+            if current_ids is not None and row["user_id"] not in current_ids:
+                continue
             try:
-                if low_activity_offset == 0 and member_ids is None:
+                if current_ids is None:
                     name = await verified_member_name(source_type, raw_chat_id, row["user_id"], api)
                 else:
                     name = await display_name_for(source_type, raw_chat_id, row["user_id"], api)
@@ -1098,6 +1101,8 @@ async def _command_low_activity(context: CommandContext) -> CommandResult:
                 log.exception("소통미달 참여자 확인 실패")
                 reply_parts.append("소통미달 조회에 실패했어요. 잠시 후 다시 시도해 주세요.")
                 return CommandResult(claim=claim)
+            if not name:
+                continue
             classification = classify_user_group(name)
             if classification is None:
                 continue
@@ -1123,12 +1128,14 @@ async def _command_low_activity(context: CommandContext) -> CommandResult:
 
 async def _command_warning_alerts(context: CommandContext) -> CommandResult:
     api = context.api
-    source = context.source
-    source_type = context.source_type
-    raw_chat_id = context.raw_chat_id
-    chat_id = context.chat_id
     reply_parts = context.reply_parts
     claim = context.claim
+    async with db_connect() as db:
+        chat_id = await reports.meta(db, "main_stats_room")
+    if not chat_id:
+        reply_parts.append("본방을 먼저 설정해 주세요. (/설정 본방)")
+        return CommandResult(claim=claim)
+    source_type, _, raw_chat_id = chat_id.partition(":")
     async with db_connect() as db:
         rows = await (await db.execute(
             """SELECT target_id, COUNT(*) AS n FROM moderation_warnings
@@ -1136,8 +1143,7 @@ async def _command_warning_alerts(context: CommandContext) -> CommandResult:
                HAVING COUNT(*) >= ? ORDER BY n DESC, target_id LIMIT 50""",
             (chat_id, WARNING_ALERT_THRESHOLD),
         )).fetchall()
-    raw_chat_id = field(source, "group_id", "groupId", "room_id", "roomId")
-    lines = ["🚨 경고 기준 도달 사용자", "━━━━━━━━━━━━━━", f"주의 기준: 경고 {WARNING_ALERT_THRESHOLD}회 이상", ""]
+    lines = ["🚨 본방 경고 기준 도달 사용자", "━━━━━━━━━━━━━━", f"주의 기준: 경고 {WARNING_ALERT_THRESHOLD}회 이상", ""]
     if not rows:
         lines.append("현재 기준에 도달한 사용자가 없어요.")
     else:
@@ -1150,15 +1156,17 @@ async def _command_warning_alerts(context: CommandContext) -> CommandResult:
 
 async def _command_warnings(context: CommandContext) -> CommandResult:
     api = context.api
-    source = context.source
-    source_type = context.source_type
-    raw_chat_id = context.raw_chat_id
-    chat_id = context.chat_id
     user_id = context.user_id
     stripped = context.stripped
     targets = context.targets
     reply_parts = context.reply_parts
     claim = context.claim
+    async with db_connect() as db:
+        chat_id = await reports.meta(db, "main_stats_room")
+    if not chat_id:
+        reply_parts.append("본방을 먼저 설정해 주세요. (/설정 본방)")
+        return CommandResult(claim=claim)
+    source_type, _, raw_chat_id = chat_id.partition(":")
     if stripped == "/경고":
         async with db_connect() as db:
             rows = await (await db.execute(
@@ -1167,10 +1175,9 @@ async def _command_warnings(context: CommandContext) -> CommandResult:
                 (chat_id,),
             )).fetchall()
         if not rows:
-            reply_parts.append("✅ 현재 대화방에 활성 경고가 없어요.")
+            reply_parts.append("✅ 본방에 활성 경고가 없어요.")
         else:
-            raw_chat_id = field(source, "group_id", "groupId", "room_id", "roomId")
-            lines = ["⚖️ 현재 대화방 경고 현황", "━━━━━━━━━━━━━━"]
+            lines = ["⚖️ 본방 경고 현황", "━━━━━━━━━━━━━━"]
             for row in rows:
                 name = await display_name_for(source_type, raw_chat_id, row["target_id"], api)
                 count = int(row["n"])
@@ -1187,7 +1194,7 @@ async def _command_warnings(context: CommandContext) -> CommandResult:
             if cancel:
                 async with db_connect() as db:
                     row = await cancel_latest_warning(db, chat_id, target_id, user_id, iso_now())
-                name = await display_name_for(source_type, field(source, "group_id", "groupId", "room_id", "roomId"), target_id, api)
+                name = await display_name_for(source_type, raw_chat_id, target_id, api)
                 remaining = await warning_count(chat_id, target_id)
                 reply_parts.append(f"{name or target_id} · 경고 {remaining}회 (1회 취소)" if row else f"{name or target_id} · 취소할 경고가 없어요.")
             else:
@@ -1197,7 +1204,7 @@ async def _command_warnings(context: CommandContext) -> CommandResult:
                         (chat_id, target_id, user_id, iso_now()),
                     )
                     await db.commit()
-                name = await display_name_for(source_type, field(source, "group_id", "groupId", "room_id", "roomId"), target_id, api)
+                name = await display_name_for(source_type, raw_chat_id, target_id, api)
                 count = await warning_count(chat_id, target_id)
                 alert = f"\n🚨 경고 {WARNING_ALERT_THRESHOLD}회 이상: 관리자 확인이 필요해요." if count >= WARNING_ALERT_THRESHOLD else ""
                 reply_parts.append(f"{name or target_id} · 경고 {count}회{alert}")
