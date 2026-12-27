@@ -19,7 +19,7 @@ class NicknameTests(unittest.TestCase):
                 generate_nickname(value, {})
 
     def test_public_help(self):
-        for command in ("/닉생성", "/닉생성 남자 준이 09 바닐라"):
+        for command in ("/닉", "/닉 남자 준이 09 바닐라"):
             self.assertEqual(parse_command(command).name, "personal")
-        self.assertIn("/닉생성", build_help(""))
-        self.assertIsNone(parse_command("/닉생성기").name)
+        self.assertIn("/닉", build_help(""))
+        self.assertIsNone(parse_command("/닉기").name)

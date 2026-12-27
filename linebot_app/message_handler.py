@@ -477,7 +477,7 @@ async def _command_personal(context: CommandContext) -> CommandResult:
     sender_display_name = context.sender_display_name
     reply_parts = context.reply_parts
     claim = context.claim
-    if stripped.split()[0] == "/닉생성":
+    if stripped.split()[0] == "/닉":
         from linebot_app.nickname_generator import generate_nickname
         try:
             nickname = generate_nickname(stripped.partition(" ")[2], ROLE_EMOJIS)

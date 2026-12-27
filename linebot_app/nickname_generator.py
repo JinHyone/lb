@@ -11,7 +11,7 @@ SUPERSCRIPT = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
 def generate_nickname(arguments: str, role_emojis: dict) -> str:
     parts = arguments.split()
     if len(parts) != 4:
-        raise ValueError("사용법: /닉생성 성별 이름 두자리숫자 성향\n예: /닉생성 남자 준이 09 바닐라")
+        raise ValueError("사용법: /닉 성별 이름 두자리숫자 성향\n예: /닉 남자 준이 09 바닐라")
     gender, name, age, style = parts
     role = GENDERS.get(gender)
     if not role:
