@@ -1,6 +1,7 @@
 """Keyword-only filters. Never used for valid-chat or XP counting."""
 import re
 import unicodedata
+from functools import lru_cache
 
 STOP=set('그냥 진짜 너무 정말 근데 그리고 그래서 아니 이거 저거 그거 하는 있는 없는 오늘 내일 어제 제가 저는 우리 너희 모두 지금 여기 저기 안녕 http https www com 뭐해 뭐야 어떻게 감사합니다 안녕하세요 그러니까 그렇구나 맞아 맞아요 네네 일단 약간 뭔가 정도 생각 사람 경우 사실 이번 다음 때문 관련 대한 통해 같이 다시 계속 완전 역시'.split())
 # Conversational fillers, pronouns, demonstratives and common reactions.
@@ -16,6 +17,8 @@ _PARTICLES = re.compile(r'(?:으로부터|에게서는|에서는|으로는|에�
 
 # Keyword analysis excludes standalone greetings and reactions.
 STOP.update("""헐 대박 우와 와우 굿밤 굿모닝 안뇽 하이 바이 잘자 잘자요 감사해 고마워 고마워요 고맙습니다 죄송합니다 미안해 미안합니다 수고하세요 수고했어 좋네 좋겠다 싫어 괜찮아 괜찮네 알겠어 알았어 모르겠어 맞네 맞지 오케이 넵 오키""".split())
+
+STOP.update({"emoji", "emoticon", "sticker", "이모지", "이모티콘", "스티커"})
 
 def _noise(word):
     w=unicodedata.normalize('NFKC',word).lower().strip()
@@ -52,3 +55,42 @@ def is_topic_message(text):
             return True
     return False
 
+
+
+@lru_cache(maxsize=8)
+def _name_call_pattern(names):
+    valid = sorted({n for n in names if re.fullmatch(r'[가-힣A-Za-z0-9]{2,20}', n)},
+                   key=lambda n: (-len(n), n))
+    if not valid:
+        return None
+    alternatives = "|".join(re.escape(n) for n in valid)
+    return re.compile(r"(?<![가-힣A-Za-z0-9])(" + alternatives +
+                      r")[‘'’]?(?:아|야|님)[‘'’]?(?=$|[\s,!.?~])", re.I)
+
+
+def extract_name_calls(text, names=()):
+    """Preserve known names and remove their attached vocative suffixes."""
+    pattern = _name_call_pattern(tuple(names))
+    if pattern is None:
+        return text, set()
+    found = set()
+    def replace(match):
+        name = match.group(1)
+        found.add(name.lower())
+        return name
+    return pattern.sub(replace, text), found
+
+
+@lru_cache(maxsize=8)
+def _standalone_name_pattern(names):
+    valid = sorted({n for n in names if re.fullmatch(r'[가-힣A-Za-z0-9]{2,20}', n)},
+                   key=lambda n: (-len(n), n))
+    if not valid:
+        return None
+    return re.compile(r"(?<![가-힣A-Za-z0-9])(" + "|".join(map(re.escape, valid)) +
+                      r")(?=$|[\s,!.?~])", re.I)
+
+
+def standalone_names(text, names=()):
+    pattern = _standalone_name_pattern(tuple(names))
+    return {m.group(1).lower() for m in pattern.finditer(text)} if pattern else set()

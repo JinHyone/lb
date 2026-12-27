@@ -16,7 +16,7 @@ from .personal import progress
 
 PATTERN = re.compile(r'/성장(?: (?:[1-9][0-9]{0,2}|전체))?|/키워드분석(?: (?:어제|7|30))?')
 from .keyword_filters import (
-    STOP, _noise, _clean, _fallback_tokens, is_topic_message,
+    STOP, _noise, _clean, _fallback_tokens, is_topic_message, extract_name_calls, standalone_names,
 )
 
 @lru_cache(maxsize=2)
@@ -45,12 +45,14 @@ def keyword_tokens(text, dictionary=()):
         return words
     return _fallback_tokens(text)
 
-def keyword_terms(text, excluded=(), dictionary=()):
+def keyword_terms(text, excluded=(), dictionary=(), names=()):
     blocked={unicodedata.normalize('NFKC', w).strip().lower() for w in excluded}
     text=_clean(text)
+    text, called = extract_name_calls(text, names)
+    called.update(standalone_names(text, names))
     words=keyword_tokens(text,dictionary) if dictionary else keyword_tokens(text)
     words += [w for w in dictionary if re.search(r"(?<![가-힣A-Za-z])"+re.escape(w),text,re.I)]
-    result=set()
+    result={w for w in called if w not in blocked and not _noise(w)}
     for word in words:
         w=word.lower().strip()
         parts=w.split()
