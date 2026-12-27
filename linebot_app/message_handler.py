@@ -433,6 +433,8 @@ class CommandContext:
     manager_role: bool
     reply_parts: list[str]
     claim: tuple[str, list[int]] | None
+    warning_amount: int = 1
+    warning_reason: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -455,6 +457,16 @@ async def execute_command(context: CommandContext) -> CommandResult:
         if usage:
             context.reply_parts.append(usage)
         return CommandResult(claim=context.claim)
+    if command == "warnings" and "|" in context.stripped:
+        from linebot_app.warning_options import parse_warning_options
+        try:
+            target, amount, reason = parse_warning_options(context.stripped)
+            if target.split(maxsplit=2)[1] in {"조회", "검색"}:
+                raise ValueError("조회와 검색에는 개수·사유를 사용할 수 없어요.")
+        except (ValueError, IndexError) as exc:
+            context.reply_parts.append(str(exc) if isinstance(exc, ValueError) else "대상을 입력해 주세요.")
+            return CommandResult(claim=context.claim)
+        context = replace(context, stripped=target, warning_amount=amount, warning_reason=reason)
     # Resolve search selections only after the original permission check.
     from linebot_app.command_registry import search_target_number
     number = search_target_number(command, context.stripped)
@@ -465,13 +477,34 @@ async def execute_command(context: CommandContext) -> CommandResult:
             context.reply_parts.append("검색 번호가 없거나 만료됐어요. /검색 닉네임으로 다시 검색해 주세요.")
             return CommandResult(claim=context.claim)
         context = replace(context, targets=[selected['user_id']])
+    # Warning search is read-only and uses the same caller/room-scoped results.
+    warning_arg = context.stripped.partition(" ")[2].strip() if command == "warnings" else ""
+    search_query = None
+    if command == "warnings":
+        if warning_arg == "검색":
+            search_query = ""
+        elif warning_arg.startswith("검색 "):
+            search_query = warning_arg.partition(" ")[2].strip()
+    if search_query is not None:
+        from linebot_app.services import search_users, remember_results
+        from linebot_app.target_search import format_results
+        if not search_query:
+            context.reply_parts.append("사용법 /경고 닉네임")
+            return CommandResult(claim=context.claim)
+        found = await search_users(search_query)
+        await remember_results(context.chat_id, context.user_id, found)
+        context.reply_parts.append(format_results(found) if found else "검색 결과가 없어요.")
+        return CommandResult(claim=context.claim)
     # Resolve free-text names only in explicit target slots.
     if command in {"user_report", "nickname_report", "stats user", "membership", "warnings"} and not context.targets:
         from linebot_app.target_search import resolve_name, format_results, chosen
         head, _, arg = context.stripped.partition(" ")
         query = arg.strip()
         if command == "warnings":
-            query = query[3:].strip() if query.startswith("조회 ") else ""
+            if query.startswith(("조회 ", "취소 ")):
+                query = query.split(maxsplit=1)[1].strip()
+            elif query in {"조회", "취소"}:
+                query = ""
         elif command == "membership" and query == "전체":
             query = ""
         if query and not query.startswith("@") and not query.isdigit():
@@ -484,7 +517,20 @@ async def execute_command(context: CommandContext) -> CommandResult:
             if selected:
                 context = replace(context, targets=[selected["user_id"]])
             else:
-                context.reply_parts.append(format_results(matches) if matches else "대상을 찾지 못했거나 검색 선택이 만료됐어요.")
+                if command == "warnings" and matches:
+                    cancel = context.stripped.startswith("/경고 취소 ")
+                    lookup = context.stripped.startswith("/경고 조회 ")
+                    prefix = "/경고 취소" if cancel else "/경고 조회" if lookup else "/경고"
+                    context.reply_parts.append("\n".join([
+                        "대상이 여러 명이에요. 번호로 선택해 주세요.",
+                        *[f"{i}. {r['display_name'] or '이름 미확인'} · {(r['last_seen'] or '')[:10]}"
+                          for i, r in enumerate(matches[:20], 1)],
+                        f"예: {prefix} 1" + (f" | {context.warning_amount} | {context.warning_reason}"
+                            if context.warning_reason else f" | {context.warning_amount}" if context.warning_amount != 1 else ""),
+                        *(["닉네임을 더 구체적으로 입력해 주세요."] if len(matches) > 20 else [])
+                    ]))
+                else:
+                    context.reply_parts.append(format_results(matches) if matches else "대상을 찾지 못했거나 검색 선택이 만료됐어요.")
                 return CommandResult(claim=context.claim)
     from linebot_app.cooldowns import cooldown_command, acquire, release
     cooldown = cooldown_command(context.stripped)
@@ -546,7 +592,7 @@ async def _command_search_select(context):
     else:
         async with db_connect() as db:
             row = await choose(db, context.chat_id, context.user_id, int(arg))
-        context.reply_parts.append(f"{row['display_name'] or '이름 미확인'} 선택 · /유저 선택 또는 /통계 선택" if row else "검색 결과가 만료됐어요.")
+            context.reply_parts.append(f"{row['display_name'] or '이름 미확인'} 선택 · /경고 선택 또는 /유저 선택" if row else "검색 결과가 만료됐어요.")
     return CommandResult(claim=context.claim)
 
 
@@ -1264,13 +1310,22 @@ async def _command_warnings(context: CommandContext) -> CommandResult:
         reply_parts.append("본방을 먼저 설정해 주세요. (/설정 본방)")
         return CommandResult(claim=claim)
     source_type, _, raw_chat_id = chat_id.partition(":")
+    if stripped.startswith("/경고 취소 ") and len(targets) != 1:
+        reply_parts.append("사용법 /경고 취소 @사용자, /경고 취소 번호 또는 /경고 취소 닉네임")
+        return CommandResult(claim=claim)
     if stripped.startswith("/경고 조회 ") and len(targets) != 1:
         reply_parts.append("사용법 /경고 조회 닉네임 또는 /경고 조회 번호")
         return CommandResult(claim=claim)
     if stripped.startswith("/경고 조회 ") and len(targets) == 1:
         count = await warning_count(chat_id, targets[0])
         name = await display_name_for(source_type, raw_chat_id, targets[0], api)
-        reply_parts.append(f"{name or targets[0]} · 본방 경고 {count}회")
+        async with db_connect() as db:
+            recent = await (await db.execute(
+                """SELECT reason,created_at FROM moderation_warnings WHERE chat_id=? AND target_id=?
+                   AND active=TRUE ORDER BY id DESC LIMIT 10""", (chat_id, targets[0])
+            )).fetchall()
+        reply_parts.append("\n".join([f"{name or targets[0]} · 본방 경고 {count}회",
+            *[f"• {r['created_at'][:10]} · {r['reason'] or '사유 미기록'}" for r in recent]]))
         return CommandResult(claim=claim)
     if stripped == "/경고":
         async with db_connect() as db:
@@ -1293,10 +1348,26 @@ async def _command_warnings(context: CommandContext) -> CommandResult:
         cancel = bool(re.match(r"^/경고\s+취소(?:\s|$)", stripped))
         targets_for_warning = [target for target in targets if target != user_id]
         if len(targets_for_warning) != 1:
-            reply_parts.append("사용법: /경고 @사용자 또는 /경고 번호\n취소: /경고 취소 @사용자 또는 /경고 취소 번호")
+            reply_parts.append("사용법: /경고 @사용자 또는 /경고 번호 또는 /경고 닉네임\n취소: /경고 취소 @사용자 또는 /경고 취소 번호 또는 /경고 취소 닉네임")
         else:
             target_id = targets_for_warning[0]
-            if cancel:
+            if context.warning_amount != 1 or context.warning_reason:
+                from linebot_app.services import issue_warnings, cancel_warnings
+                amount, reason = context.warning_amount, context.warning_reason
+                async with db_connect() as db:
+                    if cancel:
+                        changed = await cancel_warnings(db, chat_id, target_id, user_id, iso_now(), amount, reason)
+                    else:
+                        changed = await issue_warnings(db, chat_id, target_id, user_id, iso_now(), amount, reason)
+                if len(changed) != amount:
+                    reply_parts.append("취소할 경고 개수가 부족해요. 변경하지 않았어요.")
+                    return CommandResult(claim=claim)
+                name = await display_name_for(source_type, raw_chat_id, target_id, api)
+                count = await warning_count(chat_id, target_id)
+                alert = f"\n🚨 경고 {WARNING_ALERT_THRESHOLD}회 이상: 관리자 확인이 필요해요." if not cancel and count >= WARNING_ALERT_THRESHOLD else ""
+                reply_parts.append(f"{name or target_id} · {amount}회 {'취소' if cancel else '부여'} · 경고 {count}회"
+                                    + (f"\n사유 · {reason}" if reason else "") + alert)
+            elif cancel:
                 async with db_connect() as db:
                     row = await cancel_latest_warning(db, chat_id, target_id, user_id, iso_now())
                 name = await display_name_for(source_type, raw_chat_id, target_id, api)

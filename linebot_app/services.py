@@ -550,9 +550,32 @@ async def cancel_latest_warning(db, chat_id, target_id, issuer_id, cancelled_at)
     )).fetchone()
 
 
-async def moderate(user_id, action, reason):
+async def issue_warnings(db, chat_id, target_id, issuer_id, created_at, amount, reason):
+    if type(amount) is not int or not 1 <= amount <= 100 or len(reason) > 500:
+        raise ValueError("경고 개수 또는 사유를 확인해 주세요.")
+    return await db.conn.fetch(
+        """INSERT INTO moderation_warnings(chat_id,target_id,issuer_id,created_at,reason)
+           SELECT $1,$2,$3,$4,$5 FROM generate_series(1,$6::integer) RETURNING id""",
+        chat_id, target_id, issuer_id, created_at, reason, amount)
+
+
+async def cancel_warnings(db, chat_id, target_id, issuer_id, cancelled_at, amount, reason):
+    if type(amount) is not int or not 1 <= amount <= 100 or len(reason) > 500:
+        raise ValueError("경고 개수 또는 사유를 확인해 주세요.")
+    # Cancel the requested number together, or leave all warnings unchanged.
+    return await db.conn.fetch(
+        """WITH candidates AS (
+             SELECT id FROM moderation_warnings WHERE chat_id=$1 AND target_id=$2 AND active=TRUE
+             ORDER BY id DESC LIMIT $5 FOR UPDATE
+           ) UPDATE moderation_warnings SET active=FALSE,cancelled_by=$3,cancelled_at=$4,cancelled_reason=$6
+             WHERE id IN (SELECT id FROM candidates) AND (SELECT COUNT(*) FROM candidates)=$5
+             AND active=TRUE RETURNING id""",
+        chat_id, target_id, issuer_id, cancelled_at, amount, reason)
+
+
+async def moderate(user_id, action, reason, amount=1):
     reason=reason.strip()
-    if action not in ('warn','cancel') or not reason or len(reason)>500:
+    if action not in ('warn','cancel') or not reason or len(reason)>500 or type(amount) is not int or not 1 <= amount <= 100:
         raise HTTPException(422,'작업 및 사유를 확인해 주세요.')
     now=datetime.now(timezone.utc).isoformat()
     async with db_connect() as db:
@@ -562,13 +585,13 @@ async def moderate(user_id, action, reason):
             if not await db.conn.fetchval('SELECT 1 FROM users WHERE user_id=$1',user_id):
                 raise HTTPException(404,'사용자 없음')
             if action=='warn':
-                wid=await db.conn.fetchval('INSERT INTO moderation_warnings(chat_id,target_id,issuer_id,created_at) VALUES($1,$2,$3,$4) RETURNING id',room,user_id,'web-admin',now)
+                changed=await issue_warnings(db,room,user_id,'web-admin',now,amount,reason)
             else:
-                row=await cancel_latest_warning(db,room,user_id,'web-admin',now)
-                wid=row['id'] if row else None
-                if wid is None: raise HTTPException(409,'취소할 경고 없음')
-            await db.conn.execute('INSERT INTO admin_audit(action,target_id,reason,created_at,warning_id) VALUES($1,$2,$3,$4,$5)',action,user_id,reason,now,wid)
-    return {'ok':True,'warning_id':wid}
+                changed=await cancel_warnings(db,room,user_id,'web-admin',now,amount,reason)
+                if len(changed)!=amount: raise HTTPException(409,'취소할 경고 개수가 부족합니다.')
+            await db.conn.executemany('INSERT INTO admin_audit(action,target_id,reason,created_at,warning_id) VALUES($1,$2,$3,$4,$5)',
+                                     [(action,user_id,reason,now,row['id']) for row in changed])
+    return {'ok':True,'warning_id':changed[0]['id'],'count':len(changed)}
 
 
 async def verified_members(api, chat_id=None):

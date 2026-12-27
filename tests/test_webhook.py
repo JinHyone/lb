@@ -303,7 +303,7 @@ class MainRoomWarningsTests(unittest.IsolatedAsyncioTestCase):
                     fn=isolated('message_handler.py','_command_warning_alerts' if command=='/경고주의' else '_command_warnings',
                         db_connect=connect,reports=NS(meta=meta),display_name_for=name,warning_count=count,
                         cancel_latest_warning=cancel,iso_now=lambda:'now',re=re,WARNING_ALERT_THRESHOLD=3)
-                    ctx=NS(api=object(),chat_id='group:ADMIN',user_id='admin',stripped=command,targets=['U1'],reply_parts=[],claim=None)
+                    ctx=NS(api=object(),chat_id='group:ADMIN',user_id='admin',stripped=command,targets=['U1'],reply_parts=[],claim=None,warning_amount=1,warning_reason='')
                     await fn(ctx)
                     meta.assert_awaited_once_with(db,'main_stats_room')
                     if main is None:

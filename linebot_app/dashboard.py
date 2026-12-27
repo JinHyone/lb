@@ -32,7 +32,7 @@ async def user(request: Request, user_id: str):
         history=await rows(db,'SELECT old_name,new_name,changed_at FROM nickname_history WHERE user_id=? ORDER BY id DESC LIMIT 15',user_id)
         membership=await rows(db,'SELECT chat_name,event_type,occurred_at FROM membership_events WHERE user_id=? ORDER BY occurred_at DESC LIMIT 30',user_id)
         room=await meta(db,'main_stats_room')
-        warnings=await rows(db,'SELECT created_at,active FROM moderation_warnings WHERE target_id=? AND chat_id=? ORDER BY id DESC LIMIT 30',user_id,room) if room else []
+        warnings=await rows(db,'SELECT created_at,active,reason,cancelled_reason FROM moderation_warnings WHERE target_id=? AND chat_id=? ORDER BY id DESC LIMIT 30',user_id,room) if room else []
     return {'user':dict(info[0]),'nicknames':[dict(r) for r in history],'membership':[dict(r) for r in membership],'warnings':[dict(r) for r in warnings]}
 
 @router.get('/settings')
@@ -64,11 +64,12 @@ class ModerationRequest(BaseModel):
     user_id: str = Field(min_length=1,max_length=128)
     action: str
     reason: str = Field(min_length=1,max_length=500)
+    amount: int = Field(default=1, ge=1, le=100)
 
 @router.post('/moderation')
 async def moderation(request: Request, body: ModerationRequest):
     authorize(request)
-    return await moderate(body.user_id,body.action,body.reason)
+    return await moderate(body.user_id,body.action,body.reason,body.amount)
 
 @router.get('/audit')
 async def audit(request: Request):

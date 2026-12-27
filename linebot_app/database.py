@@ -84,7 +84,9 @@ CREATE TABLE IF NOT EXISTS moderation_warnings (
   created_at TEXT NOT NULL,
   active BOOLEAN NOT NULL DEFAULT TRUE,
   cancelled_by TEXT,
-  cancelled_at TEXT
+  cancelled_at TEXT,
+  reason TEXT NOT NULL DEFAULT '',
+  cancelled_reason TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_warnings_chat_target_active ON moderation_warnings(chat_id, target_id, active, id);
 CREATE TABLE IF NOT EXISTS processed_events (
@@ -317,6 +319,10 @@ async def initialize_database() -> dict[str, str]:
                     CREATE TABLE IF NOT EXISTS keyword_index_daily (room TEXT NOT NULL, day DATE NOT NULL, user_id TEXT NOT NULL, word TEXT NOT NULL, n BIGINT NOT NULL, PRIMARY KEY(room,day,user_id,word));
                     CREATE INDEX IF NOT EXISTS keyword_done_day ON keyword_index_done(room,day);""")
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(5)")
+                if not await conn.fetchval("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=6)"):
+                    await conn.execute("ALTER TABLE moderation_warnings ADD COLUMN IF NOT EXISTS reason TEXT NOT NULL DEFAULT ''")
+                    await conn.execute("ALTER TABLE moderation_warnings ADD COLUMN IF NOT EXISTS cancelled_reason TEXT NOT NULL DEFAULT ''")
+                    await conn.execute("INSERT INTO schema_migrations(version) VALUES(6)")
             activity_settings = await conn.fetch(
             "SELECT key, value FROM bot_metadata WHERE key LIKE 'activity_%' OR key LIKE 'role_emoji_%'"
             )

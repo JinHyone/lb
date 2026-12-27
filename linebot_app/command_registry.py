@@ -64,12 +64,48 @@ SECTIONS["통계"].append(("stats user", "/통계 닉네임 또는 /통계 선�
 SECTIONS["관리"].extend([
     ("membership", "/입퇴장 닉네임 또는 /입퇴장 선택 — 사용자 입퇴장"),
     ("warnings", "/경고 조회 닉네임 또는 /경고 조회 번호 — 경고 횟수 조회"),
+    ("warnings", "/경고 닉네임 또는 /경고 취소 닉네임 — 고유 대상 즉시 부여·취소, 동명이인은 번호 선택"),
+    ("warnings", "/경고 검색 닉네임 — 경고 권한으로 대상 검색"),
+    ("warnings", "/경고 닉네임 | 2 | 사유 · /경고 취소 1 | 2 | 사유 — 개수·사유 지정"),
 ])
 
 DELEGATION_NAMES = {"경고": "warnings", "경고주의": "warning_alerts", "소통미달": "low_activity", "소통설정": "activity_settings", "입퇴장": "membership", "데이터베이스": "db"}
 DELEGABLE = frozenset(DELEGATION_NAMES.values())
 PUBLIC = frozenset({"help", "personal", "stats me", "mentions"})
 HIDDEN = frozenset({"mentions", "db"})
+
+# Command-specific help follows the execution permission keys.
+HELP_TOPICS = {
+    "경고": ("warnings", (
+        "/경고 — 본방 경고 현황",
+        "/경고 준이 — 대상이 한 명이면 경고 1개 부여",
+        "/경고 준이 | 2 | 반복 도배 — 경고 2개와 사유 저장",
+        "/경고 취소 준이 | 2 | 오인 처리 — 최근 경고 2개 취소",
+        "/경고 조회 준이 — 경고 개수와 최근 사유 조회",
+        "/경고 검색 준이 — 변경 없이 대상 검색",
+        "태그도 사용할 수 있어요. 동명이인이면 /경고 1 또는 /경고 취소 1로 선택하고 개수·사유를 다시 입력하세요.",
+        "검색 번호는 5분간 유지돼요. 개수는 1~100개, 사유는 최대 500자예요.",
+        "취소할 경고가 요청 개수보다 적으면 아무것도 취소하지 않아요.",
+    )),
+    "검색": ("user_search", (
+        "/검색 준이 — 현재·과거 닉네임 검색",
+        "/검색 최근 — 최근 검색 결과 조회",
+        "/선택 1 — 검색 대상 선택",
+        "/유저 1 · /통계 1 · /경고 1 — 번호로 대상 지정",
+        "검색 결과는 5분간 유지돼요. 각 명령어의 사용 권한이 필요해요.",
+    )),
+    "닉": ("nickname_generate", (
+        "/닉 남자 준이 09 바닐라 — 복사용 닉네임 생성",
+        "성별은 남자·여자, 숫자는 두 자리, 성향은 돔·스위치·섭·바닐라예요.",
+        "관리자 전용이에요. LINE 프로필은 직접 변경해야 해요.",
+    )),
+    "쿨타임설정": ("cooldown_settings", (
+        "/쿨타임설정 — 현재 제한 시간 조회",
+        "/쿨타임설정 내정보 60 — 60분으로 변경",
+        "/쿨타임설정 내정보 해제 — 제한 해제",
+        "명령어별로 분 단위 설정이 가능해요. 관리자에게는 쿨타임이 적용되지 않아요.",
+    )),
+}
 
 @dataclass(frozen=True, slots=True)
 class CommandSpec:
@@ -83,6 +119,8 @@ REGISTRY = {key: CommandSpec(key, tuple(alias for alias, target in COMMAND_ALIAS
 
 def allowed(key, *, admin=False, granted=()):
     spec = REGISTRY.get(key)
+    if key in {"user_search", "search_select"} and ({"warnings", "membership"} & set(granted)):
+        return True
     return bool(spec and (spec.permission == "public" or admin or (spec.permission == "delegated" and key in granted)))
 
 
@@ -206,6 +244,10 @@ def build_help(activity_standard: str, *, admin=False, granted=(), section='', c
     visible = {name: [line for key,line in entries if allowed(key)] for name,entries in SECTIONS.items()}
     visible = {name: lines for name,lines in visible.items() if lines}
     if section:
+        topic = section.strip().lstrip("/")
+        if topic in HELP_TOPICS:
+            key, lines = HELP_TOPICS[topic]
+            return "\n".join([f"{topic} 도움말", *lines]) if allowed(key) else "조회할 수 있는 도움말이 없어요."
         if section.startswith("검색 "):
             query = section.partition(" ")[2].strip().lstrip("/")
             matches = [line for entries in visible.values() for line in entries
@@ -218,7 +260,7 @@ def build_help(activity_standard: str, *, admin=False, granted=(), section='', c
             return '조회할 수 있는 도움말: ' + ', '.join(visible)
         lines = [f'{section} 도움말', *visible[section]]
         if section in ("조회", "통계", "관리"):
-            lines.append("대상 입력은 해당 명령어에서 @태그, 검색 번호, 닉네임 또는 선택을 사용할 수 있어요. 경고 부여·취소는 태그나 번호를 사용하세요.")
+            lines.append("대상 입력은 해당 명령어에서 @태그, 검색 번호, 닉네임 또는 선택을 사용할 수 있어요. 경고는 닉네임이 한 명이면 바로 처리하고, 여러 명이면 번호를 선택하세요.")
         if section == "조회":
             lines.append("검색 후 /선택 번호로 대상을 고르면 /유저 선택처럼 사용할 수 있어요. 검색 결과는 5분간 유지돼요.")
         if section == "개인" and cooldowns:
@@ -232,6 +274,9 @@ def build_help(activity_standard: str, *, admin=False, granted=(), section='', c
         if name in visible:
             lines.append(f"/도움말 {name}")
     lines.append("/도움말 검색 명령어")
+    topics = [f"/도움말 {name}" for name, (key, _) in HELP_TOPICS.items() if allowed(key)]
+    if topics:
+        lines.append("명령별 사용법 · " + " · ".join(topics))
     return "\n".join(lines)
 
 
