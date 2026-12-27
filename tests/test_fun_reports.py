@@ -107,3 +107,17 @@ class NoiseFilteringTests(unittest.TestCase):
                                         (2,'b','게임','2026-12-24T10:00:00+00:00')],{'excluded':[],'dictionary':[]})
         self.assertEqual(len(done),2)
         self.assertEqual(sum(n for (_,uid,w),n in counts.items() if not w),1)
+
+
+class SeparateStatisticsTests(unittest.TestCase):
+    def test_greetings_count_but_do_not_become_keywords(self):
+        from linebot_app.line_utils import is_countable_message
+        from linebot_app.fun_reports import keyword_terms
+        with patch('linebot_app.fun_reports._kiwi',return_value=None):
+            for text in ('안녕하세요','감사합니다','그래','대박','좋아'):
+                self.assertTrue(is_countable_message('text',text),text)
+                self.assertEqual(keyword_terms(text),set(),text)
+            for text in ('ㅋㅋ','ㅠㅠ','ㅇㅋ'):
+                self.assertFalse(is_countable_message('text',text),text)
+                self.assertEqual(keyword_terms(text),set(),text)
+            self.assertIn('게임',keyword_terms('안녕하세요 게임을'))
