@@ -50,7 +50,7 @@ class KeywordCommandIntegrationTests(unittest.IsolatedAsyncioTestCase):
         from linebot_app.message_handler import execute_command
         for command in ('/키워드분석','/키워드분석 어제','/키워드분석  7','/키워드분석 30'):
             command=normalize_command(command)
-            ctx=SimpleNamespace(parsed=parse_command(command),stripped=command,elevated_admin=False,command_permissions=[],claim=None,reply_parts=[],user_id='u',sender_display_name='name',api=None)
+            ctx=SimpleNamespace(parsed=parse_command(command),stripped=command,elevated_admin=True,command_permissions=[],claim=None,reply_parts=[],user_id='u',sender_display_name='name',api=None)
             with patch('linebot_app.fun_reports.report',AsyncMock(return_value={'title':'test'})), patch('linebot_app.image_reports.message',AsyncMock(return_value='image')):
                 self.assertEqual((await execute_command(ctx)).messages,('image',))
             with patch('linebot_app.fun_reports.report',AsyncMock(side_effect=RuntimeError('test'))):

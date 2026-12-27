@@ -155,7 +155,7 @@ from linebot_app.command_registry import parse_command, analysis_period, normali
 class HelpTests(unittest.TestCase):
     def test_permissions_and_hidden_commands(self):
         self.assertNotIn('/분석', build_help('기준'))
-        self.assertIn('/경고', build_help('기준', granted=['warnings']))
+        self.assertIn('/경고', build_help('기준', granted=['warnings'], section='관리'))
         self.assertNotIn('/설정', build_help('기준', granted=['warnings']))
         for section in ('통계','분석','관리','설정',''):
             text=build_help('기준', admin=True, section=section)

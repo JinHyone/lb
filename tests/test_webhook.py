@@ -107,7 +107,7 @@ class CommandDispatchTests(unittest.IsolatedAsyncioTestCase):
         from linebot_app.command_registry import resolve_execution
         handler = AsyncMock(return_value=CommandResult(claim=('token', [1]), messages=('image',)))
         fn = isolated('message_handler.py', 'execute_command', resolve_execution=resolve_execution, COMMAND_HANDLERS={'warnings': handler})
-        context = NS(parsed=NS(name='warnings'), stripped='/경고', elevated_admin=False, command_permissions=(), reply_parts=[], claim=None)
+        context = NS(parsed=NS(name='warnings'), stripped='/경고', targets=[], elevated_admin=False, command_permissions=(), reply_parts=[], claim=None)
         self.assertEqual(await fn(context), CommandResult())
         self.assertTrue(context.reply_parts)
         handler.assert_not_awaited()
@@ -142,7 +142,7 @@ class CommandDispatchTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(FrozenInstanceError):
             first.chat_id = 'other'
         handlers = [n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name.startswith('_command_')]
-        self.assertEqual(len(handlers), 21)
+        self.assertEqual(len(handlers), 24)
         for handler in handlers:
             self.assertEqual([a.arg for a in handler.args.args], ['context'])
             self.assertIsNone(handler.args.kwarg)

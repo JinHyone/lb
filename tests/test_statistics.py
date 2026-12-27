@@ -58,4 +58,4 @@ class PersonalTests(unittest.TestCase):
     def test_public_help(self):
         for cmd in COMMANDS:
             self.assertEqual(parse_command(cmd).name,'personal')
-            self.assertIn(cmd,build_help(''))
+            self.assertIn(cmd,build_help('',section='개인'))

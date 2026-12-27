@@ -486,6 +486,7 @@ async def remember_results(chat, caller, found):
     key = 'search:' + hashlib.sha256(json.dumps([chat,caller]).encode()).hexdigest()
     async with db_connect() as db:
         await db.execute('INSERT INTO bot_metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(key,json.dumps([time.time()+300, [r['user_id'] for r in found[:20]]])))
+        await db.execute('DELETE FROM bot_metadata WHERE key=?', ('search_pick:' + key[7:],))
 
 async def selected_user(chat, caller, number):
     import json, time, hashlib

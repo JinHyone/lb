@@ -13,7 +13,7 @@ log = logging.getLogger(__name__)
 BATCH = 200
 
 def signature(config):
-    return hashlib.sha256(json.dumps(['v6-name-calls',settings.timezone,config],sort_keys=True).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(['v7-context-filters',settings.timezone,config],sort_keys=True).encode()).hexdigest()
 
 async def index_config(db, room):
     config = await keyword_settings(db)

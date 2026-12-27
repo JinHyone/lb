@@ -20,9 +20,34 @@ STOP.update("""헐 대박 우와 와우 굿밤 굿모닝 안뇽 하이 바이 �
 
 STOP.update({"emoji", "emoticon", "sticker", "이모지", "이모티콘", "스티커"})
 
+# Conversational reactions and generic actions, used only for keyword reports.
+STOP.update("""미친 미쳤어 미쳤다 미쳤네 미친듯이 미친듯 미쳐 미치겠어 세상에 맙소사 개웃겨
+인정 인정해 아니 아냐 아닌데 됐어 됐다 이해했어 오케이
+말해 말하면 말했어 말하는 물어봐 물어봤어 하자 해봐 해줘 했어 하는데 했는데 하면 할게 해요
+뭐야 뭐임 뭔데 왜요 어때 어떻게 뭐지 여러분 얘들아 친구들 사람들""".split())
+
+# Generic nouns are useful in a few established topic phrases.
+CONTEXT_PHRASES = (
+    "대답 속도", "대답 방식", "대답 내용", "답변 속도", "답변 내용",
+    "질문 내용", "질문 의도", "질문 방식", "이해 능력", "내용 이해",
+    "생각 정리", "시간 여행", "시간 관리",
+)
+CONTEXT_WORDS = frozenset(w for phrase in CONTEXT_PHRASES for w in phrase.split()
+                          if w in {"대답", "답변", "질문", "이해", "생각", "시간"})
+
+
+def contextual_keywords(text):
+    result = set()
+    for phrase in CONTEXT_PHRASES:
+        pattern = r"(?<![가-힣A-Za-z])" + r"\s+".join(map(re.escape, phrase.split())) + r"(?=$|[\s,.!?]|[은는이가을를에도])"
+        if re.search(pattern, text):
+            result.add(phrase)
+    return result
+
+
 def _noise(word):
     w=unicodedata.normalize('NFKC',word).lower().strip()
-    return not w or w in STOP or bool(_FILLER_PATTERN.fullmatch(w) or _REACTION.fullmatch(w))
+    return not w or w in STOP or w in CONTEXT_WORDS or bool(_FILLER_PATTERN.fullmatch(w) or _REACTION.fullmatch(w))
 
 def _fallback_tokens(text):
     words=[]
@@ -45,6 +70,7 @@ def _clean(text):
 def is_topic_message(text):
     """Exclude filler-only messages from keyword analysis denominators."""
     clean=_clean(text)
+    if contextual_keywords(clean): return True
     tokens=re.findall(r'[가-힣]+|[A-Za-z]+',clean)
     for token in tokens:
         if _noise(token): continue

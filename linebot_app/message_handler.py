@@ -465,10 +465,89 @@ async def execute_command(context: CommandContext) -> CommandResult:
             context.reply_parts.append("검색 번호가 없거나 만료됐어요. /검색 닉네임으로 다시 검색해 주세요.")
             return CommandResult(claim=context.claim)
         context = replace(context, targets=[selected['user_id']])
+    # Resolve free-text names only in explicit target slots.
+    if command in {"user_report", "nickname_report", "stats user", "membership", "warnings"} and not context.targets:
+        from linebot_app.target_search import resolve_name, format_results, chosen
+        head, _, arg = context.stripped.partition(" ")
+        query = arg.strip()
+        if command == "warnings":
+            query = query[3:].strip() if query.startswith("조회 ") else ""
+        elif command == "membership" and query == "전체":
+            query = ""
+        if query and not query.startswith("@") and not query.isdigit():
+            if query == "선택":
+                async with db_connect() as db:
+                    selected = await chosen(db, context.chat_id, context.user_id)
+                matches = []
+            else:
+                selected, matches = await resolve_name(context.chat_id, context.user_id, query)
+            if selected:
+                context = replace(context, targets=[selected["user_id"]])
+            else:
+                context.reply_parts.append(format_results(matches) if matches else "대상을 찾지 못했거나 검색 선택이 만료됐어요.")
+                return CommandResult(claim=context.claim)
+    from linebot_app.cooldowns import cooldown_command, acquire, release
+    cooldown = cooldown_command(context.stripped)
+    ticket = None
+    if cooldown and context.user_id and not context.elevated_admin:
+        async with db_connect() as db:
+            remaining, ticket = await acquire(db, context.user_id, cooldown)
+        if remaining:
+            context.reply_parts.append(f"⏳ /{cooldown}은 {remaining // 60}분 {remaining % 60}초 후 다시 사용할 수 있어요.")
+            return CommandResult(claim=context.claim)
     handler = COMMAND_HANDLERS.get(route)
     if handler is None:
         return CommandResult(claim=context.claim)
-    return await handler(context)
+    try:
+        return await handler(context)
+    except Exception:
+        if ticket:
+            async with db_connect() as db:
+                await release(db, ticket)
+        raise
+
+
+async def _command_nickname_generate(context):
+    from linebot_app.nickname_generator import generate_nickname
+    try:
+        context.reply_parts.append(generate_nickname(context.stripped.partition(" ")[2], ROLE_EMOJIS))
+    except ValueError as exc:
+        context.reply_parts.append(str(exc))
+    return CommandResult(claim=context.claim)
+
+
+async def _command_cooldown_settings(context):
+    from linebot_app.cooldowns import settings_for, set_duration
+    args = context.stripped.split()
+    async with db_connect() as db:
+        values = await settings_for(db)
+        if len(args) == 1:
+            context.reply_parts.append("\n".join(["명령어 쿨타임", *[
+                f"/{key} · {seconds / 60:g}분" if seconds else f"/{key} · 제한 없음"
+                for key, seconds in values.items()],
+                "변경 /쿨타임설정 내정보 60 (분), 해제 /쿨타임설정 내정보 해제"]))
+        else:
+            key = " ".join(args[1:-1]).lstrip("/")
+            value = args[-1]
+            if key not in values or not (value == "해제" or (value.isascii() and value.isdigit() and int(value) <= 10080)):
+                context.reply_parts.append("사용법 /쿨타임설정 내정보 60 (분) 또는 /쿨타임설정 내정보 해제")
+            else:
+                seconds = 0 if value == "해제" else int(value) * 60
+                await set_duration(db, key, seconds)
+                context.reply_parts.append(f"/{key} 쿨타임을 {'해제했어요' if not seconds else str(seconds//60)+'분으로 설정했어요'}.")
+    return CommandResult(claim=context.claim)
+
+
+async def _command_search_select(context):
+    from linebot_app.target_search import choose
+    arg = context.stripped.partition(" ")[2]
+    if not arg.isascii() or not arg.isdigit() or len(arg) > 2:
+        context.reply_parts.append("사용법 /선택 번호")
+    else:
+        async with db_connect() as db:
+            row = await choose(db, context.chat_id, context.user_id, int(arg))
+        context.reply_parts.append(f"{row['display_name'] or '이름 미확인'} 선택 · /유저 선택 또는 /통계 선택" if row else "검색 결과가 만료됐어요.")
+    return CommandResult(claim=context.claim)
 
 
 async def _command_personal(context: CommandContext) -> CommandResult:
@@ -543,7 +622,12 @@ async def _command_user_search(context: CommandContext) -> CommandResult:
     reply_parts = context.reply_parts
     claim = context.claim
     from linebot_app.services import search_users, remember_results
-    if not stripped.partition(" ")[2]: reply_parts.append("사용법: /검색 닉네임")
+    if stripped == "/검색 최근":
+        from linebot_app.target_search import recent, format_results
+        async with db_connect() as db:
+            found = await recent(db, chat_id, user_id)
+        reply_parts.append(format_results(found) if found else "최근 검색 결과가 없거나 만료됐어요.")
+    elif not stripped.partition(" ")[2]: reply_parts.append("사용법: /검색 닉네임")
     else:
         found = await search_users(stripped.partition(" ")[2])
         await remember_results(chat_id,user_id,found)
@@ -651,9 +735,14 @@ async def _command_help(context: CommandContext) -> CommandResult:
     reply_parts = context.reply_parts
     claim = context.claim
     from linebot_app.command_registry import build_help
+    from linebot_app.cooldowns import settings_for
+    cooldowns = None
+    if stripped.partition(" ")[2] == "개인":
+        async with db_connect() as db:
+            cooldowns = await settings_for(db)
     reply_parts.append(build_help(
         f"{configured_group_emoji_label()} · 남성 {MALE_DAILY_MIN_MESSAGES}개 / 여성 {FEMALE_DAILY_MIN_MESSAGES}개",
-        admin=elevated_admin, granted=command_permissions, section=stripped.partition(" ")[2]
+        admin=elevated_admin, granted=command_permissions, section=stripped.partition(" ")[2], cooldowns=cooldowns
     ))
     return CommandResult(claim=claim)
 
@@ -1175,6 +1264,14 @@ async def _command_warnings(context: CommandContext) -> CommandResult:
         reply_parts.append("본방을 먼저 설정해 주세요. (/설정 본방)")
         return CommandResult(claim=claim)
     source_type, _, raw_chat_id = chat_id.partition(":")
+    if stripped.startswith("/경고 조회 ") and len(targets) != 1:
+        reply_parts.append("사용법 /경고 조회 닉네임 또는 /경고 조회 번호")
+        return CommandResult(claim=claim)
+    if stripped.startswith("/경고 조회 ") and len(targets) == 1:
+        count = await warning_count(chat_id, targets[0])
+        name = await display_name_for(source_type, raw_chat_id, targets[0], api)
+        reply_parts.append(f"{name or targets[0]} · 본방 경고 {count}회")
+        return CommandResult(claim=claim)
     if stripped == "/경고":
         async with db_connect() as db:
             rows = await (await db.execute(
@@ -1330,6 +1427,9 @@ async def _command_db(context: CommandContext) -> CommandResult:
 
 COMMAND_HANDLERS = {
     'personal': _command_personal,
+    'nickname_generate': _command_nickname_generate,
+    'cooldown_settings': _command_cooldown_settings,
+    'search_select': _command_search_select,
     'settings_overview': _command_settings_overview,
     'user_search': _command_user_search,
     'reports': _command_reports,
