@@ -6,13 +6,13 @@ from linebot_app.warning_options import parse_warning_options
 class WarningOptionsTests(unittest.TestCase):
     def test_formats(self):
         self.assertEqual(parse_warning_options("/경고 준이"), ("/경고 준이", 1, ""))
-        self.assertEqual(parse_warning_options("/경고 준이 | 2 | 반복 도배"), ("/경고 준이", 2, "반복 도배"))
-        self.assertEqual(parse_warning_options("/경고 취소 1 | 오인 처리"), ("/경고 취소 1", 1, "오인 처리"))
-        self.assertEqual(parse_warning_options("/경고 1 | 3"), ("/경고 1", 3, ""))
+        self.assertEqual(parse_warning_options("/경고 준이 2 반복 도배"), ("/경고 준이", 2, "반복 도배"))
+        self.assertEqual(parse_warning_options("/경고 취소 1 사유 오인 처리"), ("/경고 취소 1", 1, "오인 처리"))
+        self.assertEqual(parse_warning_options("/경고 1 3"), ("/경고 1", 3, ""))
 
     def test_invalid(self):
-        for text in ("/경고 준이 | 0", "/경고 준이 | 101", "/경고 | 2", "/경고 준이 | x | 이유",
-                     "/경고 준이 | 2 | ", "/경고 준이 | " + "가" * 501):
+        for text in ("/경고 준이 0", "/경고 준이 101", "/경고 준이 -1", "/경고 준이 | 2",
+                     "/경고 준이 2 사유", "/경고 준이 사유 " + "가" * 501):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 parse_warning_options(text)
 
@@ -32,8 +32,8 @@ class WarningOptionsDispatchTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(h.COMMAND_HANDLERS, {"warnings": handler}), \
              patch("linebot_app.target_search.search_users", AsyncMock(return_value=[row])), \
              patch("linebot_app.services.selected_user", AsyncMock(return_value=row)):
-            for text, base in [("/경고 준이 | 2 | 도배", "/경고 준이"),
-                               ("/경고 취소 1 | 2 | 오인", "/경고 취소 1")]:
+            for text, base in [("/경고 준이 2 도배", "/경고 준이"),
+                               ("/경고 취소 1 2 오인", "/경고 취소 1")]:
                 await h.execute_command(context(text))
                 ctx = handler.await_args.args[0]
                 self.assertEqual(ctx.stripped, base)

@@ -5,7 +5,7 @@ from linebot_app.command_registry import HELP_TOPICS, build_help, parse_command
 class HelpTopicTests(unittest.TestCase):
     def test_warning_examples_and_limits(self):
         text = build_help("", section="경고", granted=["warnings"])
-        for example in ("/경고 준이 | 2 | 반복 도배", "/경고 취소 준이 | 2 | 오인 처리",
+        for example in ("/경고 준이 2 반복 도배", "/경고 취소 준이 2 오인 처리",
                         "/경고 조회 준이", "/경고 검색 준이"):
             self.assertIn(example, text)
             self.assertEqual(parse_command(example).name, "warnings")

@@ -475,16 +475,15 @@ async def execute_command(context: CommandContext) -> CommandResult:
         if usage:
             context.reply_parts.append(usage)
         return CommandResult(claim=context.claim)
-    if command == "warnings" and "|" in context.stripped:
+    if command == "warnings":
         from linebot_app.warning_options import parse_warning_options
         try:
             target, amount, reason = parse_warning_options(context.stripped)
-            if target.split(maxsplit=2)[1] in {"조회", "검색"}:
-                raise ValueError("조회와 검색에는 개수·사유를 사용할 수 없어요.")
-        except (ValueError, IndexError) as exc:
-            context.reply_parts.append(str(exc) if isinstance(exc, ValueError) else "대상을 입력해 주세요.")
+        except ValueError as exc:
+            context.reply_parts.append(str(exc))
             return CommandResult(claim=context.claim)
-        context = replace(context, stripped=target, warning_amount=amount, warning_reason=reason)
+        if target != context.stripped or amount != 1 or reason:
+            context = replace(context, stripped=target, warning_amount=amount, warning_reason=reason)
     # Resolve search selections only after the original permission check.
     from linebot_app.command_registry import search_target_number
     number = search_target_number(command, context.stripped)
@@ -543,8 +542,8 @@ async def execute_command(context: CommandContext) -> CommandResult:
                         "대상이 여러 명이에요. 번호로 선택해 주세요.",
                         *[f"{i}. {r['display_name'] or '이름 미확인'} · {(r['last_seen'] or '')[:10]}"
                           for i, r in enumerate(matches[:20], 1)],
-                        f"예: {prefix} 1" + (f" | {context.warning_amount} | {context.warning_reason}"
-                            if context.warning_reason else f" | {context.warning_amount}" if context.warning_amount != 1 else ""),
+                        f"예: {prefix} 1" + (f" {context.warning_amount} {context.warning_reason}"
+                            if context.warning_reason else f" {context.warning_amount}" if context.warning_amount != 1 else ""),
                         *(["닉네임을 더 구체적으로 입력해 주세요."] if len(matches) > 20 else [])
                     ]))
                 else:
