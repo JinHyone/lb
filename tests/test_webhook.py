@@ -195,7 +195,7 @@ class MainRoomLowActivityTests(unittest.IsolatedAsyncioTestCase):
                 profile = AsyncMock(return_value='테스트')
                 fn = isolated('message_handler.py', '_command_low_activity', db_connect=db_connect,
                     reports=NS(meta=AsyncMock(return_value=main)), low_activity_users=lookup, current_member_ids=AsyncMock(return_value=["U1"]),
-                    display_name_for=profile, classify_user_group=lambda name:('남성',10),
+                    display_name_for=profile, read_activity=AsyncMock(return_value={'male_min':10,'female_min':5}), classify=lambda name,config:('남성',10),
                     MALE_GROUP_EMOJIS=['M'], FEMALE_GROUP_EMOJIS=['F'],
                     MALE_DAILY_MIN_MESSAGES=10, FEMALE_DAILY_MIN_MESSAGES=5)
                 ctx=NS(api=object(), chat_id='group:ADMIN', parsed=NS(low_activity_offset=1), reply_parts=[], claim=None)
@@ -243,7 +243,8 @@ class VerifiedActivityMemberTests(unittest.IsolatedAsyncioTestCase):
             current_member_ids=AsyncMock(return_value=None),
             verified_member_name=AsyncMock(side_effect=[None,'새 멤버']),
             display_name_for=AsyncMock(side_effect=AssertionError('cache used')),
-            classify_user_group=lambda name: ('남성',10) if name else None,
+            read_activity=AsyncMock(return_value={'male_min':10,'female_min':5}),
+            classify=lambda name,config: ('남성',10) if name else None,
             MALE_GROUP_EMOJIS=['M'], FEMALE_GROUP_EMOJIS=['F'], MALE_DAILY_MIN_MESSAGES=10, FEMALE_DAILY_MIN_MESSAGES=5)
         for offset in (0, 1, 7):
             with self.subTest(offset=offset):

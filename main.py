@@ -102,6 +102,8 @@ async def health():
 
 from linebot_app.dashboard import router as dashboard_router, authorize
 app.include_router(dashboard_router)
+from linebot_app.dashboard_ops import router as dashboard_ops_router
+app.include_router(dashboard_ops_router)
 
 @app.get("/api/dashboard/summary")
 async def dashboard_summary(request: Request):

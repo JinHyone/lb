@@ -18,6 +18,12 @@ class WarningOptionsTests(unittest.TestCase):
 
 
 class WarningOptionsDispatchTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        # Dispatch tests exercise warning routing independently of cooldown storage.
+        mocked = patch("linebot_app.cooldowns.cooldown_command", return_value=None)
+        mocked.start()
+        self.addCleanup(mocked.stop)
+
     async def test_options_preserved_for_name_and_number(self):
         from linebot_app import message_handler as h
         from linebot_app.command_registry import parse_command

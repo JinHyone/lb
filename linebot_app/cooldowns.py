@@ -6,6 +6,21 @@ DEFAULTS = {
     "통계 나": 3600, "내정보": 3600, "내순위": 1800, "내소통": 600,
     "내기록": 1800, "성장": 3600, "키워드분석": 3600, "레벨": 600, "레벨순위": 600,
 }
+# Commands newly delegated to non-admins can be limited independently.
+COMMAND_COOLDOWNS = {
+    "nickname_generate": "닉", "warnings": "경고", "warning_alerts": "경고주의",
+    "low_activity": "소통미달", "activity_settings": "소통설정", "membership": "입퇴장",
+    "role_settings": "역할설정", "main_room_settings": "본방설정",
+    "admin_report_room": "관리자방설정", "keyword_settings": "키워드",
+    "welcome_settings": "환영설정", "settings_overview": "설정",
+    "weekly_report": "분석", "activity_report": "분석 시간대",
+    "user_search": "검색", "search_select": "선택", "mentions": "멘션",
+    "user_report": "유저", "nickname_report": "닉변",
+    "stats": "통계", "stats day": "통계 날짜", "stats user": "통계 대상",
+    "stats all": "통계 전체", "stats group": "통계 대화방", "db": "데이터베이스",
+}
+for _name in COMMAND_COOLDOWNS.values():
+    DEFAULTS.setdefault(_name, 0)
 CONFIG_KEY = "command_cooldown_settings"
 
 
@@ -17,17 +32,14 @@ def format_remaining(seconds):
 
 
 def cooldown_command(text):
-    words = text.strip().split()
-    if not words:
-        return None
-    head = words[0].lstrip("/")
-    if head == "통계":
-        return "통계 나" if words[1:] == ["나"] else None
-    if head == "stats":
-        return "통계 나" if words[1:] == ["me"] else None
-    if head in ("성장", "키워드분석"):
-        return head
-    return head if len(words) == 1 and head in DEFAULTS else None
+    from .command_registry import parse_command
+    parsed = parse_command(text).name
+    if parsed == "stats me":
+        return "통계 나"
+    if parsed == "personal":
+        head = text.strip().split(maxsplit=1)[0].lstrip("/")
+        return head if head in DEFAULTS else None
+    return COMMAND_COOLDOWNS.get(parsed)
 
 
 async def settings_for(db):
@@ -45,6 +57,8 @@ async def settings_for(db):
 
 
 async def set_duration(db, key, seconds):
+    if key not in DEFAULTS or type(seconds) is not int or not 0 <= seconds <= 86400 * 7:
+        raise ValueError("유효하지 않은 쿨타임입니다.")
     # Serialize edits to avoid losing concurrent changes to different commands.
     async with db.conn.transaction():
         await db.conn.execute("SELECT pg_advisory_xact_lock(724904)")

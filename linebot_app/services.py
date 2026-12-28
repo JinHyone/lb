@@ -301,6 +301,7 @@ async def set_main_stats_room(chat_id: str | None):
     async with db_connect() as db:
         await db.execute("BEGIN")
         try:
+            await db.conn.execute("SELECT pg_advisory_xact_lock(724907)")
             if not chat_id:
                 await db.execute("DELETE FROM bot_metadata WHERE key=?", ("main_stats_room",))
                 await db.commit()

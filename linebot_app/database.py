@@ -357,6 +357,11 @@ async def initialize_database() -> dict[str, str]:
                         PRIMARY KEY(chat_id,line_message_id))""")
                     await conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_unsent_user ON messages(user_id,id DESC) WHERE unsent_at IS NOT NULL")
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(10)")
+                if not await conn.fetchval("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=11)"):
+                    await conn.execute("""CREATE TABLE IF NOT EXISTS dashboard_ops_audit (
+                        id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, action TEXT NOT NULL,
+                        target TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())""")
+                    await conn.execute("INSERT INTO schema_migrations(version) VALUES(11)")
             activity_settings = await conn.fetch(
             "SELECT key, value FROM bot_metadata WHERE key LIKE 'activity_%' OR key LIKE 'role_emoji_%'"
             )

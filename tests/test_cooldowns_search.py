@@ -21,8 +21,9 @@ class CooldownSearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(search_target_number("warnings", "/경고 조회 2"), 2)
         self.assertEqual(cooldown_command("/통계 나"), "통계 나")
         self.assertEqual(cooldown_command("/stats me"), "통계 나")
-        self.assertIsNone(cooldown_command("/통계 2"))
-        self.assertIsNone(cooldown_command("/닉 남자 준 09 섭"))
+        self.assertEqual(cooldown_command("/통계 2"), "통계 대상")
+        self.assertEqual(cooldown_command("/닉 남자 준 09 섭"), "닉")
+        self.assertEqual(DEFAULTS["닉"], 0)
         self.assertEqual(DEFAULTS["내정보"], 3600)
 
     def test_help(self):

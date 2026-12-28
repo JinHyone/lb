@@ -214,3 +214,13 @@ th, td { padding: 12px 10px; border-bottom: 1px solid #e8eeeb; vertical-align: t
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important }
 }
+.ops-content { display: grid; gap: 18px }
+.ops-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px }
+.ops-inline { display: flex; align-items: center; justify-content: space-between; gap: 12px }
+.check { display: inline-flex; align-items: center; gap: 8px; font-size: 14px }
+.check input { accent-color: var(--accent) }
+.ops-item { border: 1px solid var(--line); padding: 15px; border-radius: 12px; background: #f8faf9 }
+.ops-bars > div { display: grid; grid-template-columns: 48px minmax(0,1fr) 48px; gap: 8px; align-items: center; font-size: 13px; margin: 8px 0 }
+.ops-bars i { display: block; height: 9px; background: var(--accent); border-radius: 8px }
+@media(max-width:650px) { .ops-grid { grid-template-columns: 1fr } }
+.reply-preview { max-width: min(100%, 240px); max-height: 180px; border-radius: 9px; object-fit: contain }

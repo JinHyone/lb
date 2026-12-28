@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { LayoutDashboard, Users, ChartNoAxesCombined, Trophy, ClipboardList, Settings2, LogOut, Menu, ShieldCheck, ArrowRight, type LucideIcon } from 'lucide-react'
+import { LayoutDashboard, Users, ChartNoAxesCombined, Trophy, ClipboardList, Settings2, LogOut, Menu, ShieldCheck, ArrowRight, Bot, type LucideIcon } from 'lucide-react'
 import { request, setLoginToken, setSession, type Summary } from './api'
 import { Loading } from './ui'
 import './style.css'
 
+const BotOpsPage = lazy(() => import('./BotOps').then(m => ({ default: m.BotOpsPage })))
 const Overview = lazy(() => import('./Analytics').then(m => ({ default: m.Overview })))
 const ActivityPage = lazy(() => import('./Analytics').then(m => ({ default: m.ActivityPage })))
 const UsersPage = lazy(() => import('./Users').then(m => ({ default: m.UsersPage })))
@@ -14,6 +15,7 @@ const SystemPage = lazy(() => import('./Operations').then(m => ({ default: m.Sys
 
 const pages = [
   { id: 'overview', title: '운영 현황', icon: LayoutDashboard },
+  { id: 'bot', title: '봇 운영', icon: Bot },
   { id: 'users', title: '사용자 관리', icon: Users },
   { id: 'activity', title: '활동 분석', icon: ChartNoAxesCombined },
   { id: 'levels', title: '레벨 순위', icon: Trophy },
@@ -85,6 +87,7 @@ function App() {
       <main className="content">
         <Suspense fallback={<Loading/>}>
         {page === 'overview' && <Overview revision={revision} refresh={() => setRevision(n => n + 1)}/>}
+        {page === 'bot' && <BotOpsPage revision={revision}/>}
         {page === 'users' && <UsersPage revision={revision}/>}
         {page === 'activity' && <ActivityPage revision={revision}/>}
         {page === 'levels' && <LevelsPage revision={revision}/>}

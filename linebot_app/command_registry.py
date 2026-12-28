@@ -131,7 +131,8 @@ HELP_TOPICS = {
         "/권한설정 개인 @사용자 내정보 차단 — 개인 권한 설정",
         "/권한설정 개인 @사용자 내정보 기본 — 개인 예외 삭제",
         "/권한설정 역할 인증자 · /권한설정 개인 @사용자 — 예외 조회",
-        "/권한설정 목록 — 변경 가능한 명령어와 관리자 전용 명령어 조회",
+        "/권한설정 목록 — 변경 가능한 명령어와 권한 관리 전용 명령어 조회",
+        "사용 가능 · 방장, 부방장, 관리자, ADMIN_USER_IDS",
         "우선순위 · 개인 > 직급 (직급 충돌 시 차단)",
     )),
     "키워드": ("keyword_settings", (
@@ -152,6 +153,8 @@ HELP_TOPICS = {
         "/쿨타임설정 — 현재 제한 시간 조회",
         "/쿨타임설정 내정보 60 — 60분으로 변경",
         "/쿨타임설정 내정보 해제 — 제한 해제",
+        "/쿨타임설정 목록 — 설정 대상 조회",
+        "/쿨타임설정 닉 60 — 닉 명령어 60분 제한",
         "관리자는 쿨타임이 없어요.",
     )),
 }
@@ -166,10 +169,12 @@ class CommandSpec:
 _KEYS = set(COMMAND_ALIASES.values()) | {key for entries in SECTIONS.values() for key, _ in entries}
 REGISTRY = {key: CommandSpec(key, tuple(alias for alias, target in COMMAND_ALIASES.items() if target == key), "public" if key in PUBLIC else "delegated" if key in DELEGABLE else "admin", key in HIDDEN) for key in _KEYS}
 
-def allowed(key, *, admin=False, granted=(), access=None, text=""):
+def allowed(key, *, admin=False, granted=(), access=None, text="", permission_manager=False):
     spec = REGISTRY.get(key)
     if not spec:
         return False
+    if key == "permission_settings":
+        return bool(admin or permission_manager)
     if admin:
         return True
     if access:
@@ -222,11 +227,11 @@ ANALYSIS_PERIODS = {"/분석": "current", "/분석 이번주": "current", "/분�
 # Execution routes share the same permission policy as help.
 EXECUTION_ROUTES = {'nickname_generate':'nickname_generate','cooldown_settings':'cooldown_settings','search_select':'search_select','personal': 'personal', 'settings_overview': 'settings_overview', 'user_search': 'user_search', 'activity_report': 'reports', 'admin_report_room': 'reports', 'nickname_report': 'reports', 'user_report': 'reports', 'weekly_report': 'reports', 'main_room_settings': 'main_room_settings', 'help': 'help', 'stats user': 'stats user', 'stats': 'stats_summary', 'stats day': 'stats_summary', 'stats group': 'stats_summary', 'stats all': 'stats all', 'stats me': 'stats me', 'mentions': 'mentions', 'welcome_settings': 'welcome_settings', 'role_settings': 'role_settings', 'permission_settings': 'permission_settings', 'keyword_settings':'keyword_settings', 'activity_settings': 'activity_settings', 'low_activity': 'low_activity', 'warning_alerts': 'warning_alerts', 'warnings': 'warnings', 'membership': 'membership', 'db': 'db'}
 
-def resolve_execution(key, *, admin=False, granted=(), access=None, text=""):
+def resolve_execution(key, *, admin=False, granted=(), access=None, text="", permission_manager=False):
     if key is None:
         return None, None
     route = EXECUTION_ROUTES.get(key)
-    if route is None or not allowed(key, admin=admin, granted=granted, access=access, text=text):
+    if route is None or not allowed(key, admin=admin, granted=granted, access=access, text=text, permission_manager=permission_manager):
         return None, "사용 권한이 없어요."
     return route, None
 
@@ -300,9 +305,9 @@ command_allowed = allowed
 
 
 
-def build_help(activity_standard: str, *, admin=False, granted=(), section='', cooldowns=None, access=None) -> str:
+def build_help(activity_standard: str, *, admin=False, granted=(), section='', cooldowns=None, access=None, permission_manager=False) -> str:
     def allowed(key, text=""):
-        return key not in HIDDEN and command_allowed(key, admin=admin, granted=granted, access=access, text=text)
+        return key not in HIDDEN and command_allowed(key, admin=admin, granted=granted, access=access, text=text, permission_manager=permission_manager)
     visible = {name: [line for key,line in entries if allowed(key, line.split(maxsplit=1)[0])] for name,entries in SECTIONS.items()}
     visible = {name: lines for name,lines in visible.items() if lines}
     if section:
@@ -341,7 +346,7 @@ def build_help(activity_standard: str, *, admin=False, granted=(), section='', c
     return "\n".join(lines)
 
 
-def usage_for(text, *, admin=False, granted=(), access=None):
+def usage_for(text, *, admin=False, granted=(), access=None, permission_manager=False):
     """Use the same visible reference for invalid arguments, not hidden commands."""
     head = text.split(maxsplit=1)[0] if text.strip() else ''
     if not head.startswith('/') or COMMAND_ALIASES.get(head.casefold()) in HIDDEN: return None
@@ -350,7 +355,7 @@ def usage_for(text, *, admin=False, granted=(), access=None):
         return None
     head = HEAD_ALIASES.get(head.casefold(), head)
     matches = [line for entries in SECTIONS.values() for key, line in entries
-               if key not in HIDDEN and command_allowed(key, admin=admin, granted=granted, access=access, text=line.split(maxsplit=1)[0])
+               if key not in HIDDEN and command_allowed(key, admin=admin, granted=granted, access=access, text=line.split(maxsplit=1)[0], permission_manager=permission_manager)
                and re.match(re.escape(head) + r"(?:\s|$)", line, re.IGNORECASE)]
     return "\n".join(["명령어 검색", *matches]) if matches else None
 

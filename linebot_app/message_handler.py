@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException, Request
 from linebot.v3.messaging import ReplyMessageRequest, TextMessage, ImageMessage, StickerMessage
 from linebot_app import database, reports
+from linebot_app.activity_config import read_activity, classify
 from linebot_app.config import settings
 from linebot_app.line_client import retry_read
 from linebot_app.command_registry import DELEGATION_NAMES, resolve_execution
@@ -274,8 +275,11 @@ async def handle_message(request: Request, event, api):
     sender_display_name = await display_name_for(
         source_type, raw_chat_id, user_id, api
     ) if user_id else None
+    from linebot_app.permissions import load_role_emojis
+    async with db_connect() as db:
+        role_emojis = await load_role_emojis(db)
     matched_roles = [
-        role for role, emoji in ROLE_EMOJIS.items()
+        role for role, emoji in role_emojis.items()
         if emoji and emoji in (sender_display_name or "")
     ]
     # 기존 ADMIN_USER_IDS 권한은 유지하고, 이름 이모티콘으로 방장/관리자를 추가 판별한다.
@@ -288,6 +292,7 @@ async def handle_message(request: Request, event, api):
     owner_role = "방장" in matched_roles
     manager_role = "관리자" in matched_roles
     elevated_admin = bool(user_id and user_id in ADMIN_USER_IDS) or owner_role or manager_role
+    permission_manager = elevated_admin or "부방장" in matched_roles
     role_permissions = {}
     async with db_connect() as db:
         permission_row = await (await db.execute(
@@ -337,6 +342,8 @@ async def handle_message(request: Request, event, api):
         role_permissions=role_permissions,
         owner_role=owner_role,
         manager_role=manager_role,
+        permission_manager=permission_manager,
+        role_emojis=role_emojis,
         reply_parts=reply_parts,
         claim=claim,
         access_rules=access_rules,
@@ -446,6 +453,8 @@ class CommandContext:
     warning_amount: int = 1
     warning_reason: str = ""
     access_rules: dict | None = None
+    permission_manager: bool = False
+    role_emojis: dict | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -458,13 +467,13 @@ class CommandResult:
 async def execute_command(context: CommandContext) -> CommandResult:
     """Authorize and dispatch; return a response plan and pending mention claim."""
     command = context.parsed.name
-    route, denial = resolve_execution(command, admin=context.elevated_admin, granted=context.command_permissions, access=getattr(context, "access_rules", None), text=context.stripped)
+    route, denial = resolve_execution(command, admin=context.elevated_admin, granted=context.command_permissions, access=getattr(context, "access_rules", None), text=context.stripped, permission_manager=getattr(context, "permission_manager", False))
     if denial:
         context.reply_parts.append(denial)
         return CommandResult(claim=context.claim)
     if command is None and context.stripped.startswith("/"):
         from linebot_app.command_registry import usage_for
-        usage = usage_for(context.stripped, admin=context.elevated_admin, granted=context.command_permissions, access=getattr(context, "access_rules", None))
+        usage = usage_for(context.stripped, admin=context.elevated_admin, granted=context.command_permissions, access=getattr(context, "access_rules", None), permission_manager=getattr(context, "permission_manager", False))
         if usage:
             context.reply_parts.append(usage)
         return CommandResult(claim=context.claim)
@@ -545,7 +554,7 @@ async def execute_command(context: CommandContext) -> CommandResult:
     from linebot_app.cooldowns import cooldown_command, acquire, release, format_remaining
     cooldown = cooldown_command(context.stripped)
     ticket = None
-    if cooldown and context.user_id and not context.elevated_admin:
+    if cooldown and not context.elevated_admin and context.user_id:
         async with db_connect() as db:
             remaining, ticket = await acquire(db, context.user_id, cooldown)
         if remaining:
@@ -566,7 +575,7 @@ async def execute_command(context: CommandContext) -> CommandResult:
 async def _command_nickname_generate(context):
     from linebot_app.nickname_generator import generate_nickname
     try:
-        context.reply_parts.append(generate_nickname(context.stripped.partition(" ")[2], ROLE_EMOJIS))
+        context.reply_parts.append(generate_nickname(context.stripped.partition(" ")[2], context.role_emojis or ROLE_EMOJIS))
     except ValueError as exc:
         context.reply_parts.append(str(exc))
     return CommandResult(claim=context.claim)
@@ -579,9 +588,12 @@ async def _command_cooldown_settings(context):
         values = await settings_for(db)
         if len(args) == 1:
             context.reply_parts.append("\n".join(["명령어 쿨타임", *[
-                f"/{key} · {seconds / 60:g}분" if seconds else f"/{key} · 제한 없음"
-                for key, seconds in values.items()],
-                "변경 /쿨타임설정 내정보 60 · 해제 /쿨타임설정 내정보 해제", "시간 단위 · 분"]))
+                f"/{key} · {seconds / 60:g}분"
+                for key, seconds in values.items() if seconds],
+                "변경 /쿨타임설정 닉 60 · 해제 /쿨타임설정 닉 해제",
+                "설정 대상 /쿨타임설정 목록 · 시간 단위 분"]))
+        elif args[1:] == ["목록"]:
+            context.reply_parts.append("쿨타임 설정 대상 · " + ", ".join("/" + key for key in values))
         else:
             key = " ".join(args[1:-1]).lstrip("/")
             value = args[-1]
@@ -615,7 +627,7 @@ async def _command_personal(context: CommandContext) -> CommandResult:
     if stripped.split()[0] == "/닉":
         from linebot_app.nickname_generator import generate_nickname
         try:
-            nickname = generate_nickname(stripped.partition(" ")[2], ROLE_EMOJIS)
+            nickname = generate_nickname(stripped.partition(" ")[2], context.role_emojis or ROLE_EMOJIS)
             reply_parts.append(nickname)
         except ValueError as exc:
             reply_parts.append(str(exc))
@@ -644,7 +656,10 @@ async def _command_personal(context: CommandContext) -> CommandResult:
             return CommandResult(claim=claim)
         return CommandResult(claim=claim, messages=(await message(payload("fun", data)),))
     from linebot_app.personal import personal_response
-    response_text, outgoing = await personal_response(stripped, user_id, minimum_messages_for_name(sender_display_name), sender_display_name, member_ids=await verified_members(context.api) if stripped in {"/내순위", "/레벨순위", "/내정보", "/레벨"} else None)
+    async with db_connect() as db:
+        activity_config = await read_activity(db)
+    classification = classify(sender_display_name, activity_config)
+    response_text, outgoing = await personal_response(stripped, user_id, classification[1] if classification else None, sender_display_name, member_ids=await verified_members(context.api) if stripped in {"/내순위", "/레벨순위", "/내정보", "/레벨"} else None)
     if outgoing is not None:
         return CommandResult(claim=claim, messages=(outgoing,))
     reply_parts.append(response_text)
@@ -798,7 +813,7 @@ async def _command_help(context: CommandContext) -> CommandResult:
             cooldowns = await settings_for(db)
     reply_parts.append(build_help(
         f"{configured_group_emoji_label()} · 남성 {MALE_DAILY_MIN_MESSAGES}개 / 여성 {FEMALE_DAILY_MIN_MESSAGES}개",
-        admin=elevated_admin, granted=command_permissions, section=stripped.partition(" ")[2], cooldowns=cooldowns, access=context.access_rules
+        admin=elevated_admin, granted=command_permissions, section=stripped.partition(" ")[2], cooldowns=cooldowns, access=context.access_rules, permission_manager=getattr(context, "permission_manager", False)
     ))
     return CommandResult(claim=claim)
 
@@ -1022,47 +1037,36 @@ async def _command_welcome_settings(context: CommandContext) -> CommandResult:
 
 
 async def _command_role_settings(context: CommandContext) -> CommandResult:
-    parsed = context.parsed
-    reply_parts = context.reply_parts
-    claim = context.claim
-    if not parsed.role_settings_argument:
-        lines = ["역할별 이름 이모티콘 설정", "━━━━━━━━━━━━━━"]
-        lines.extend(f"• {role}: {emoji or '미설정'}" for role, emoji in ROLE_EMOJIS.items())
-        lines.append("\n설정 방법: /역할설정 직급 이모티콘")
-        lines.append("초기화 방법: /역할설정 직급 초기화")
-        reply_parts.append("\n".join(lines))
-    else:
-        parts = parsed.role_settings_argument.split(maxsplit=1)
-        role_aliases = {
-            "방장": "방장", "관리자": "관리자", "부방장": "부방장", "인증자": "인증자", "여자": "여자",
-            "남자미클": "남자미클", "남자노미클": "남자노미클",
-        }
-        role = role_aliases.get(parts[0])
-        if not role or len(parts) != 2:
-            reply_parts.append(
-                "❌ 형식이 올바르지 않아요. 예: /역할설정 방장 (원하는 이모티콘)\n"
-                "가능한 역할: 방장, 관리자, 부방장, 인증자, 여자, 남자미클, 남자노미클"
-            )
-        else:
-            emoji = "" if parts[1].strip() == "초기화" else parts[1].strip()
-            if len(emoji) > 16 or any(ch.isspace() for ch in emoji):
-                reply_parts.append("❌ 이모티콘 하나를 공백 없이 입력해 주세요.")
-            elif emoji and any(other != role and value == emoji for other, value in ROLE_EMOJIS.items()):
-                reply_parts.append("❌ 같은 이모티콘을 여러 역할에 지정할 수 없어요.")
-            else:
-                async with db_connect() as db:
-                    await db.execute(
-                        "INSERT INTO bot_metadata(key,value) VALUES(?,?) "
-                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                        (f"role_emoji_{role}", emoji),
-                    )
-                    await db.commit()
-                ROLE_EMOJIS[role] = emoji
-                reply_parts.append(
-                    f"✅ {role} 역할 이모티콘을 {emoji or '미설정'}(으)로 저장했어요."
-                    + ("\n이 변경은 저장된 프로필 이름이 갱신된 뒤 권한 판정에 반영돼요." if role in {"방장", "관리자"} else "")
-                )
-    return CommandResult(claim=claim)
+    from linebot_app.permissions import ROLES, load_role_emojis, validate_role_emoji
+    args = context.parsed.role_settings_argument.strip()
+    reply = context.reply_parts
+    if not args:
+        async with db_connect() as db:
+            emojis = await load_role_emojis(db)
+        reply.append("\n".join(["역할별 이름 이모티콘 설정",
+            *[f"{role} · {emojis[role] or '미설정'}" for role in ROLES],
+            "변경 /역할설정 방장 이모티콘 · 초기화 /역할설정 방장 초기화"]))
+        return CommandResult(claim=context.claim)
+    parts = args.split(maxsplit=1)
+    if len(parts) != 2 or parts[0] not in ROLES:
+        reply.append("사용법 /역할설정 직급 이모티콘")
+        return CommandResult(claim=context.claim)
+    role, value = parts
+    emoji = "" if value == "초기화" else value
+    try:
+        async with db_connect() as db:
+            async with db.conn.transaction():
+                await db.conn.execute("SELECT pg_advisory_xact_lock(724905)")
+                emojis = await load_role_emojis(db)
+                validate_role_emoji(role, emoji, emojis, admin=context.elevated_admin)
+                await db.execute("INSERT INTO bot_metadata(key,value) VALUES(?,?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    ("role_emoji_" + role, emoji))
+        ROLE_EMOJIS[role] = emoji
+        reply.append(f"{role} 역할 이모티콘 · {emoji or '미설정'}")
+    except ValueError as exc:
+        reply.append(str(exc))
+    return CommandResult(claim=context.claim)
 
 
 async def _command_permission_settings(context: CommandContext) -> CommandResult:
@@ -1071,7 +1075,7 @@ async def _command_permission_settings(context: CommandContext) -> CommandResult
     args = context.parsed.permission_settings_argument.strip()
     if args == "목록":
         reply.append("설정 가능한 명령어 · " + ", ".join(sorted(command_catalog()))
-                     + "\n관리자 전용(변경 불가) · " + ", ".join(sorted(fixed_command_catalog())))
+                     + "\n권한 관리 전용(변경 불가) · " + ", ".join(sorted(fixed_command_catalog())))
         return CommandResult(claim=context.claim)
     if not args:
         reply.append("\n".join([
@@ -1123,69 +1127,32 @@ async def _command_permission_settings(context: CommandContext) -> CommandResult
 
 
 async def _command_activity_settings(context: CommandContext) -> CommandResult:
-    activity_settings_argument = context.parsed.activity_settings_argument
-    reply_parts = context.reply_parts
-    claim = context.claim
-    if not activity_settings_argument:
-        reply_parts.append(
-            "⚙️ 현재 소통 기준 설정\n━━━━━━━━━━━━━━\n"
-            f"남성 이모티콘: {', '.join(MALE_GROUP_EMOJIS)}\n"
-            f"남성 하루 기준: {MALE_DAILY_MIN_MESSAGES}개\n\n"
-            f"여성 이모티콘: {', '.join(FEMALE_GROUP_EMOJIS)}\n"
-            f"여성 하루 기준: {FEMALE_DAILY_MIN_MESSAGES}개\n\n"
-            "/소통설정 남성기준 90\n/소통설정 여성기준 70\n"
-            f"/소통설정 남성이모티콘 {','.join(MALE_GROUP_EMOJIS) or '이모티콘목록'}\n"
-            f"/소통설정 여성이모티콘 {','.join(FEMALE_GROUP_EMOJIS) or '이모티콘목록'}"
-        )
-    else:
-        parts = activity_settings_argument.split(maxsplit=1)
-        setting_key = parts[0].casefold()
-        value = parts[1].strip() if len(parts) > 1 else ""
-        key_map = {
-            "남성기준": ("activity_male_min", "male_min"),
-            "여성기준": ("activity_female_min", "female_min"),
-            "남성이모티콘": ("activity_male_emojis", "male_emojis"),
-            "여성이모티콘": ("activity_female_emojis", "female_emojis"),
-        }
-        if setting_key not in key_map or not value:
-            reply_parts.append("❌ 사용법을 확인해 주세요. 예: /소통설정 남성기준 90")
+    from .activity_config import read_activity, update_activity
+    argument = context.parsed.activity_settings_argument
+    async with db_connect() as db:
+        if not argument:
+            values = await read_activity(db)
+            context.reply_parts.append(
+                f"소통 설정\n남성 기준 {values['male_min']}개 · {', '.join(values['male_emojis'])}\n"
+                f"여성 기준 {values['female_min']}개 · {', '.join(values['female_emojis'])}\n"
+                "/소통설정 남성기준 90 · /소통설정 여성기준 70\n"
+                "/소통설정 남성이모티콘 🎢,🐻 · /소통설정 여성이모티콘 👩")
         else:
-            metadata_key, kind = key_map[setting_key]
+            parts = argument.split(maxsplit=1)
+            keys = {"남성기준": "male_min", "여성기준": "female_min",
+                    "남성이모티콘": "male_emojis", "여성이모티콘": "female_emojis"}
             try:
-                if kind.endswith("_min"):
-                    if not value.isdigit() or not 1 <= int(value) <= 100000:
-                        raise ValueError("기준은 1~100000 사이의 정수여야 합니다.")
-                    new_value = int(value)
-                else:
-                    emojis = tuple(dict.fromkeys(x.strip() for x in value.split(",") if x.strip()))
-                    if not emojis or len(emojis) > 20 or any(len(x) > 16 for x in emojis):
-                        raise ValueError("이모티콘은 쉼표로 구분해 1~20개 입력해 주세요.")
-                    other = FEMALE_GROUP_EMOJIS if kind == "male_emojis" else MALE_GROUP_EMOJIS
-                    if set(emojis) & set(other):
-                        raise ValueError("남성/여성 그룹에 중복된 이모티콘을 지정할 수 없어요.")
-                    new_value = emojis
-                stored_value = json.dumps(list(new_value), ensure_ascii=False) if kind.endswith("_emojis") else str(new_value)
-                async with db_connect() as db:
-                    await db.execute(
-                        "INSERT INTO bot_metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                        (metadata_key, stored_value),
-                    )
-                    await db.commit()
-                if kind == "male_min":
-                    globals()["MALE_DAILY_MIN_MESSAGES"] = new_value
-                elif kind == "female_min":
-                    globals()["FEMALE_DAILY_MIN_MESSAGES"] = new_value
-                elif kind == "male_emojis":
-                    globals()["MALE_GROUP_EMOJIS"] = new_value
-                elif kind == "female_emojis":
-                    globals()["FEMALE_GROUP_EMOJIS"] = new_value
-                reply_parts.append(f"✅ 소통 설정을 저장했어요.\n{setting_key}: {stored_value if kind.endswith('_emojis') else new_value}")
+                if len(parts) != 2 or parts[0] not in keys:
+                    raise ValueError("사용법 /소통설정 남성기준 90")
+                key = keys[parts[0]]
+                value = int(parts[1]) if key.endswith("_min") else [x.strip() for x in parts[1].split(",") if x.strip()]
+                if not value:
+                    raise ValueError("설정값을 입력하세요.")
+                await update_activity(db, {key: value})
+                context.reply_parts.append("소통 설정을 저장했어요.")
             except ValueError as exc:
-                reply_parts.append("설정값을 확인해 주세요. 예: /설정 소통 남성기준 90")
-            except Exception:
-                log.exception("소통 설정 저장 실패")
-                reply_parts.append("설정을 저장하지 못했어요. 다시 시도해 주세요.")
-    return CommandResult(claim=claim)
+                context.reply_parts.append(str(exc))
+    return CommandResult(claim=context.claim)
 
 
 async def _command_keyword_settings(context: CommandContext) -> CommandResult:
@@ -1264,11 +1231,13 @@ async def _command_low_activity(context: CommandContext) -> CommandResult:
             return CommandResult(claim=claim)
         source_type, _, raw_chat_id = main.partition(":")
         member_ids = await current_member_ids(main, api)
+        async with db_connect() as db:
+            activity_config = await read_activity(db)
         selected_date, rows = await low_activity_users(main, low_activity_offset, member_ids)
         title = f"📉 {selected_date} 본방 소통량 미달 사용자"
         lines = [
             title, "━━━━━━━━━━━━━━",
-            f"기준: {', '.join(MALE_GROUP_EMOJIS)} 남성 {MALE_DAILY_MIN_MESSAGES:,}개 / {', '.join(FEMALE_GROUP_EMOJIS)} 여성 {FEMALE_DAILY_MIN_MESSAGES:,}개 미만", ""
+            f"기준: 남성 {activity_config['male_min']:,}개 / 여성 {activity_config['female_min']:,}개 미만", ""
         ]
         below_threshold = []
         current_ids = None if member_ids is None else set(member_ids)
@@ -1286,7 +1255,7 @@ async def _command_low_activity(context: CommandContext) -> CommandResult:
                 return CommandResult(claim=claim)
             if not name:
                 continue
-            classification = classify_user_group(name)
+            classification = classify(name, activity_config)
             if classification is None:
                 continue
             group_name, threshold = classification

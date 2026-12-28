@@ -85,3 +85,41 @@ def resolve_export(token: str) -> Path | None:
         path.unlink(missing_ok=True)
         return None
     return path
+
+async def stream_database_export(output_path: Path) -> None:
+    """Write a consistent JSON snapshot in batches to limit server memory use."""
+    import asyncio
+    from fastapi import HTTPException
+    if database.db_pool is None:
+        raise RuntimeError("데이터베이스 연결이 준비되지 않았습니다.")
+    async with database.db_pool.acquire() as conn:
+        async with conn.transaction(isolation="repeatable_read"):
+            locked = await conn.fetchval("SELECT pg_try_advisory_xact_lock(724908)")
+            if not locked:
+                raise HTTPException(409, "다른 내보내기가 진행 중입니다.")
+            tables = await conn.fetch("""SELECT tablename FROM pg_tables
+                WHERE schemaname='public' AND tablename NOT LIKE 'pg_%' ORDER BY tablename""")
+            stamp = datetime.now(ZoneInfo(settings.timezone)).isoformat()
+            with output_path.open("w", encoding="utf-8") as file:
+                file.write('{"exported_at":' + json.dumps(stamp) + ',"database":"PostgreSQL","tables":{')
+                for index, table in enumerate(tables):
+                    name = table["tablename"]
+                    quoted = name.replace('"', '""')
+                    if index:
+                        file.write(",")
+                    file.write(json.dumps(name, ensure_ascii=False) + ":[")
+                    batch = []
+                    first = True
+                    def write_batch(values, is_first):
+                        text = ",".join(json.dumps(dict(row), ensure_ascii=False, default=str) for row in values)
+                        file.write(("" if is_first else ",") + text)
+                    async for row in conn.cursor(f'SELECT * FROM "{quoted}"', prefetch=10):
+                        batch.append(row)
+                        if len(batch) == 10:
+                            await asyncio.to_thread(write_batch, batch, first)
+                            first = False
+                            batch = []
+                    if batch:
+                        await asyncio.to_thread(write_batch, batch, first)
+                    file.write("]")
+                file.write("}}")

@@ -33,10 +33,31 @@ def token_matches(expected: str | None, supplied: str | None) -> bool:
         return False
     return hmac.compare_digest(expected.encode("utf-8"), supplied.encode("utf-8"))
 
-# Explicit command access overrides. Security settings remain administrator-only.
+# Permission management itself cannot be delegated.
 ROLES = ("방장", "관리자", "부방장", "인증자", "여자", "남자미클", "남자노미클")
 ASSIGNABLE_ROLES = ("부방장", "인증자", "여자", "남자미클", "남자노미클")
-PROTECTED = frozenset({"permission_settings", "role_settings", "main_room_settings", "admin_report_room", "db", "nickname_generate"})
+PROTECTED = frozenset({"permission_settings"})
+PRIVILEGED_ROLES = frozenset({"방장", "관리자", "부방장"})
+
+
+async def load_role_emojis(db):
+    rows = await db.conn.fetch("SELECT key,value FROM bot_metadata WHERE key=ANY($1::text[])",
+                               ["role_emoji_" + role for role in ROLES])
+    values = {row["key"]: row["value"] for row in rows}
+    return {role: values.get("role_emoji_" + role, "") for role in ROLES}
+
+
+def validate_role_emoji(role, emoji, emojis, *, admin):
+    if role in PRIVILEGED_ROLES and not admin:
+        raise ValueError("방장·관리자·부방장 역할 이모티콘은 관리자만 변경할 수 있어요.")
+    if len(emoji) > 16 or any(ch.isspace() for ch in emoji):
+        raise ValueError("이모티콘 하나를 공백 없이 입력해 주세요.")
+    for other, value in emojis.items():
+        if not emoji or not value or other == role:
+            continue
+        if emoji == value or (other in PRIVILEGED_ROLES and (value in emoji or emoji in value)) or (
+                role in PRIVILEGED_ROLES and (value in emoji or emoji in value)):
+            raise ValueError("다른 역할과 겹치는 이모티콘은 사용할 수 없어요.")
 
 
 def access_key(key, text):
@@ -47,7 +68,6 @@ def access_key(key, text):
 
 def command_catalog():
     from .command_registry import COMMAND_ALIASES, COMMANDS, REGISTRY
-    from .cooldowns import DEFAULTS
     catalog = {}
     for alias, key in COMMAND_ALIASES.items():
         if alias.startswith("/") and key in REGISTRY and key not in PROTECTED:
@@ -57,16 +77,17 @@ def command_catalog():
     catalog.update({"통계 나": "stats me", "통계 전체": "stats all", "통계 대화방": "stats group",
                     "통계 대상": "stats user", "분석 시간대": "activity_report",
                     "분석": "weekly_report", "검색": "user_search", "선택": "search_select",
-                    "유저": "user_report", "닉변": "nickname_report", "설정": "settings_overview"})
+                    "유저": "user_report", "닉변": "nickname_report", "설정": "settings_overview",
+                    "통계 날짜": "stats day", "관리자방설정": "admin_report_room"})
+    catalog = {name: key for name, key in catalog.items() if key not in PROTECTED}
     return catalog
 
 
 def fixed_command_catalog():
-    """Commands whose administrator-only access cannot be delegated."""
+    """Commands whose access cannot be delegated."""
     from .command_registry import COMMAND_ALIASES, HIDDEN
     fixed = {alias: key for alias, key in COMMAND_ALIASES.items()
              if key in PROTECTED and key not in HIDDEN}
-    fixed["/관리자방설정"] = "admin_report_room"
     return fixed
 
 
@@ -89,7 +110,7 @@ def parse_access_edit(text):
                 return subject_and_command[:-len(suffix)].strip(), name, catalog[name], action
     for name in fixed_command_catalog():
         if subject_and_command.endswith(" " + name) or subject_and_command.endswith(" " + name.lstrip("/")):
-            raise ValueError(name + " 명령어는 관리자 전용이라 권한을 변경할 수 없어요.")
+            raise ValueError(name + " 명령어는 방장·부방장·admin 전용이라 권한을 변경할 수 없어요.")
     raise ValueError("설정할 수 없는 명령어예요. /권한설정 목록을 확인해 주세요.")
 
 

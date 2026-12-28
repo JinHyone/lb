@@ -23,6 +23,12 @@ try {
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   const data = {
+    'ops/config': { rooms: [{id:'group:G',name:'본방 테스트'}], main:'group:G', admin:null, weekly:false,
+      welcomes:{}, activity:{male_min:80,female_min:60,male_emojis:['🎢'],female_emojis:['👩']},
+      roles:{'방장':'','인증자':''}, assignable_roles:['인증자'], commands:{'닉':'nickname_generate'},
+      fixed:{}, cooldowns:{'내정보':3600}, image_upload:true },
+    'ops/replies': [], 'ops/audit': [], 'ops/access': {},
+    'ops/report': {kind:'stats',date:'2026-12-29',total:10,day_count:2,users:1,rows:[]},
     summary: { date: '2026-12-29', messages_total: 12345, messages_today: 321, active_users_today: 42, users_total: 120, chats_total: 5, pending_mentions: 2, retention_days: 180 },
     activity: { configured: true, days: Array.from({length: 7}, (_, i) => ({ date: '2026-12-' + (23+i), messages: 30+i*11, users: 10+i })) },
     users: { users: [{ user_id: 'U1', display_name: '테스트', alias: '', last_seen: '2026-12-29' }], more: false },
@@ -51,6 +57,24 @@ try {
   await page.getByRole('button', { name: '콘솔 연결' }).click()
   await page.getByText('12,345').waitFor()
   if (process.env.SCREENSHOT_PATH) await page.screenshot({ path: process.env.SCREENSHOT_PATH })
+  await page.getByRole('link', { name: '봇 운영' }).click()
+  await page.getByRole('heading', {name:'대화방 설정'}).waitFor()
+  await page.getByRole('button', {name:'소통 기준'}).click()
+  await page.getByLabel('남성 하루 기준').fill('90')
+  await page.getByRole('button', {name:'저장', exact:true}).click()
+  await page.getByText('변경 사항을 반영했습니다.').waitFor()
+  await page.getByRole('button', {name:'역할 · 권한'}).click()
+  await page.getByRole('heading', {name:'명령어 권한'}).waitFor()
+  await page.getByRole('button', {name:'쿨타임'}).click()
+  await page.getByRole('heading', {name:'명령어별 쿨타임'}).waitFor()
+  await page.getByRole('button', {name:'자동 응답'}).click()
+  await page.getByRole('heading', {name:'자동 응답 등록'}).waitFor()
+  await page.getByRole('button', {name:'보고서'}).click()
+  await page.getByRole('combobox').first().selectOption('stats')
+  await page.getByRole('button', {name:'조회',exact:true}).click()
+  await page.getByText('선택일 채팅').waitFor()
+  await page.getByRole('button', {name:'도구 · 이력'}).click()
+  await page.getByRole('heading', {name:'닉네임 생성'}).waitFor()
   await page.getByRole('link', { name: '사용자 관리' }).click()
   await page.getByRole('button', { name: /테스트/ }).click()
   await page.getByRole('button', { name: '채팅 기록' }).click()
