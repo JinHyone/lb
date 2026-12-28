@@ -9,6 +9,13 @@ DEFAULTS = {
 CONFIG_KEY = "command_cooldown_settings"
 
 
+def format_remaining(seconds):
+    hours, rest = divmod(max(0, seconds), 3600)
+    minutes, seconds = divmod(rest, 60)
+    return " ".join(f"{n}{unit}" for n, unit in
+                    ((hours, "시간"), (minutes, "분"), (seconds, "초")) if n) or "0초"
+
+
 def cooldown_command(text):
     words = text.strip().split()
     if not words:

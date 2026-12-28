@@ -1,11 +1,17 @@
 import unittest
 from unittest.mock import AsyncMock, patch
 from linebot_app.command_registry import parse_command, allowed, build_help, search_target_number
-from linebot_app.cooldowns import cooldown_command, DEFAULTS
+from linebot_app.cooldowns import cooldown_command, DEFAULTS, format_remaining
 from linebot_app.target_search import resolve_name
 
 
 class CooldownSearchTests(unittest.IsolatedAsyncioTestCase):
+    def test_remaining_time_labels(self):
+        self.assertEqual(format_remaining(3600), "1시간")
+        self.assertEqual(format_remaining(61), "1분 1초")
+        self.assertEqual(format_remaining(600), "10분")
+        self.assertEqual(format_remaining(0), "0초")
+
     def test_permissions_and_commands(self):
         self.assertFalse(allowed("nickname_generate"))
         self.assertFalse(allowed("cooldown_settings"))

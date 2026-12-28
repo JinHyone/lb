@@ -549,14 +549,14 @@ async def execute_command(context: CommandContext) -> CommandResult:
                 else:
                     context.reply_parts.append(format_results(matches) if matches else "대상을 찾지 못했거나 검색 선택이 만료됐어요.")
                 return CommandResult(claim=context.claim)
-    from linebot_app.cooldowns import cooldown_command, acquire, release
+    from linebot_app.cooldowns import cooldown_command, acquire, release, format_remaining
     cooldown = cooldown_command(context.stripped)
     ticket = None
     if cooldown and context.user_id and not context.elevated_admin:
         async with db_connect() as db:
             remaining, ticket = await acquire(db, context.user_id, cooldown)
         if remaining:
-            context.reply_parts.append(f"⏳ /{cooldown}은 {remaining // 60}분 {remaining % 60}초 후 다시 사용할 수 있어요.")
+            context.reply_parts.append(f"/{cooldown} · 재사용까지 {format_remaining(remaining)}")
             return CommandResult(claim=context.claim)
     handler = COMMAND_HANDLERS.get(route)
     if handler is None:
@@ -588,12 +588,12 @@ async def _command_cooldown_settings(context):
             context.reply_parts.append("\n".join(["명령어 쿨타임", *[
                 f"/{key} · {seconds / 60:g}분" if seconds else f"/{key} · 제한 없음"
                 for key, seconds in values.items()],
-                "변경 /쿨타임설정 내정보 60 (분), 해제 /쿨타임설정 내정보 해제"]))
+                "변경 /쿨타임설정 내정보 60 · 해제 /쿨타임설정 내정보 해제", "시간 단위 · 분"]))
         else:
             key = " ".join(args[1:-1]).lstrip("/")
             value = args[-1]
             if key not in values or not (value == "해제" or (value.isascii() and value.isdigit() and int(value) <= 10080)):
-                context.reply_parts.append("사용법 /쿨타임설정 내정보 60 (분) 또는 /쿨타임설정 내정보 해제")
+                context.reply_parts.append("사용법 /쿨타임설정 내정보 60 또는 /쿨타임설정 내정보 해제")
             else:
                 seconds = 0 if value == "해제" else int(value) * 60
                 await set_duration(db, key, seconds)
