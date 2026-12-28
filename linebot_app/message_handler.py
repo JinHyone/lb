@@ -349,19 +349,12 @@ async def handle_message(request: Request, event, api):
         return
 
     if not stripped.startswith("/"):
+        from linebot_app.keyword_reactions import reaction_items
         async with db_connect() as db:
-            reaction = await (await db.execute(
-                "SELECT keyword FROM keyword_reactions WHERE chat_id=? AND keyword=?", (chat_id, stripped)
-            )).fetchone()
-            reaction_items = []
-            if reaction:
-                reaction_items = await (await db.execute(
-                    "SELECT * FROM keyword_reaction_items WHERE chat_id=? AND keyword=? ORDER BY position LIMIT 5",
-                    (chat_id, stripped),
-                )).fetchall()
-        if reaction_items:
+            items = await reaction_items(db, stripped)
+        if items:
             outgoing = []
-            for item in reaction_items:
+            for item in items:
                 if item["item_type"] == "text":
                     outgoing.append(TextMessage(text=item["text_content"] or ""))
                 elif item["item_type"] == "sticker":
@@ -1228,16 +1221,16 @@ async def _command_keyword_settings(context: CommandContext) -> CommandResult:
         await cancel_setup(chat_id, user_id)
         reply_parts.append("키워드 설정을 취소했어요.")
     elif parts[0] == "삭제" and len(parts) == 2:
+        from linebot_app.keyword_reactions import delete_reaction
         keyword = parts[1].strip()
         async with db_connect() as db:
-            await db.execute("DELETE FROM keyword_reaction_items WHERE chat_id=? AND keyword=?", (chat_id, keyword))
-            deleted = await db.execute("DELETE FROM keyword_reactions WHERE chat_id=? AND keyword=?", (chat_id, keyword))
-            await db.commit()
-        reply_parts.append(f"🗑️ 키워드 '{keyword}' 설정을 삭제했어요." if deleted.rowcount else f"키워드 '{keyword}' 설정을 찾지 못했어요.")
+            deleted = await delete_reaction(db, keyword)
+        reply_parts.append(f"키워드 '{keyword}' 삭제 · 전체 방 적용" if deleted else f"키워드 '{keyword}' 설정이 없어요.")
     elif parts[0] == "목록" and len(parts) == 1:
+        from linebot_app.keyword_reactions import list_reactions
         async with db_connect() as db:
-            rows = await (await db.execute("SELECT r.keyword, COUNT(i.id) AS item_count FROM keyword_reactions r LEFT JOIN keyword_reaction_items i ON i.chat_id=r.chat_id AND i.keyword=r.keyword WHERE r.chat_id=? GROUP BY r.keyword ORDER BY r.keyword", (chat_id,))).fetchall()
-        reply_parts.append("📚 등록된 키워드\n" + ("\n".join(f"• {row['keyword']} ({row['item_count']}개)" for row in rows) if rows else "등록된 키워드가 없어요."))
+            rows = await list_reactions(db)
+        reply_parts.append("전체 방 키워드\n" + ("\n".join(f"• {row['keyword']} ({row['item_count']}개)" for row in rows) if rows else "등록된 키워드가 없어요."))
     else:
         reply_parts.append("사용법 /키워드 설정 [키워드] [1~5] · /키워드 목록 · /키워드 삭제 [키워드] · /키워드 취소")
     return CommandResult(claim=claim)

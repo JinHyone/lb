@@ -127,6 +127,8 @@ CREATE TABLE IF NOT EXISTS keyword_reaction_items (
   UNIQUE(chat_id, keyword, position)
 );
 CREATE INDEX IF NOT EXISTS idx_keyword_reactions_chat ON keyword_reactions(chat_id, keyword);
+CREATE INDEX IF NOT EXISTS idx_keyword_reactions_global ON keyword_reactions(keyword, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_keyword_items_global ON keyword_reaction_items(keyword, chat_id, position);
 CREATE TABLE IF NOT EXISTS keyword_setup_sessions (
   chat_id TEXT NOT NULL,
   admin_user_id TEXT NOT NULL,
@@ -329,6 +331,10 @@ async def initialize_database() -> dict[str, str]:
                         command TEXT NOT NULL, enabled BOOLEAN NOT NULL,
                         PRIMARY KEY(scope,subject,command))""")
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(7)")
+                if not await conn.fetchval("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=8)"):
+                    await conn.execute("CREATE INDEX IF NOT EXISTS idx_keyword_reactions_global ON keyword_reactions(keyword, updated_at DESC)")
+                    await conn.execute("CREATE INDEX IF NOT EXISTS idx_keyword_items_global ON keyword_reaction_items(keyword, chat_id, position)")
+                    await conn.execute("INSERT INTO schema_migrations(version) VALUES(8)")
             activity_settings = await conn.fetch(
             "SELECT key, value FROM bot_metadata WHERE key LIKE 'activity_%' OR key LIKE 'role_emoji_%'"
             )
