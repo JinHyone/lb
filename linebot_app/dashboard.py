@@ -1,6 +1,8 @@
 """Read-only authenticated dashboard routes."""
+from typing import Literal
 from .permissions import token_matches
-from fastapi import APIRouter, Request, HTTPException
+from fastapi import APIRouter, Request, HTTPException, Query
+from fastapi.responses import Response
 from .config import settings
 from .database import db_connect
 from .services import search_users
@@ -34,6 +36,38 @@ async def user(request: Request, user_id: str):
         room=await meta(db,'main_stats_room')
         warnings=await rows(db,'SELECT created_at,active,reason,cancelled_reason FROM moderation_warnings WHERE target_id=? AND chat_id=? ORDER BY id DESC LIMIT 30',user_id,room) if room else []
     return {'user':dict(info[0]),'nicknames':[dict(r) for r in history],'membership':[dict(r) for r in membership],'warnings':[dict(r) for r in warnings]}
+
+@router.get('/user/messages')
+async def user_messages(request: Request, user_id: str = Query(min_length=1, max_length=128),
+                        before: int | None = Query(default=None, gt=0, le=9223372036854775807),
+                        scope: Literal['all', 'main'] = 'all',
+                        state: Literal['normal', 'deleted'] = 'normal'):
+    authorize(request)
+    async with db_connect() as db:
+        room = await meta(db, 'main_stats_room')
+        if scope == 'main' and not room:
+            raise HTTPException(409, '본방 미설정')
+        result = await db.conn.fetch("""SELECT m.id,m.chat_id,m.message_type,m.message_text,m.created_at,
+            m.unsent_at,mm.status AS media_status FROM messages m LEFT JOIN message_media mm ON mm.message_id=m.id
+            WHERE m.user_id=$1 AND ($2::bigint IS NULL OR m.id<$2)
+              AND ($3::text IS NULL OR m.chat_id=$3)
+              AND (($4::boolean AND m.unsent_at IS NOT NULL) OR (NOT $4::boolean AND m.unsent_at IS NULL))
+            ORDER BY m.id DESC LIMIT 31""", user_id, before, room if scope == 'main' else None, state == 'deleted')
+    return {'messages': [dict(r, id=str(r['id']), is_main=r['chat_id'] == room) for r in result[:30]],
+            'next_before': str(result[29]['id']) if len(result) > 30 else None}
+
+@router.get('/message-image/{message_id}')
+async def message_image(request: Request, message_id: int):
+    authorize(request)
+    if not 0 < message_id <= 9223372036854775807:
+        raise HTTPException(404, '이미지 없음')
+    async with db_connect() as db:
+        row = await db.conn.fetchrow("""SELECT content_type,data FROM message_media
+            WHERE message_id=$1 AND status='ready'""", message_id)
+    if not row or row['content_type'] not in ('image/jpeg', 'image/png') or row['data'] is None:
+        raise HTTPException(404, '이미지 없음')
+    return Response(content=bytes(row['data']), media_type=row['content_type'],
+                    headers={'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff'})
 
 @router.get('/settings')
 async def configuration(request: Request):
@@ -87,7 +121,6 @@ async def system_status(request: Request):
     return dict(snapshot(), migrations=[dict(v) for v in versions])
 
 from datetime import date
-from typing import Literal
 from .personal import required
 
 class UserEdit(BaseModel):

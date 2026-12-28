@@ -52,6 +52,16 @@ async def record_event(
     async with db_connect() as db:
         await db.execute("BEGIN")
         try:
+            if line_message_id:
+                from .unsend import lock_message
+                await lock_message(db, chat_id, line_message_id)
+                unsent = await (await db.execute(
+                    "SELECT 1 FROM unsent_messages WHERE chat_id=? AND line_message_id=?",
+                    (chat_id, str(line_message_id)),
+                )).fetchone()
+                if unsent:
+                    await db.rollback()
+                    return None
             if event_id:
                 cur = await db.execute(
                     "INSERT OR IGNORE INTO processed_events(event_id, processed_at) VALUES (?, ?)",
@@ -85,6 +95,8 @@ async def record_event(
                    VALUES(?,?,?,?,?,?,?) RETURNING id""",
                 (event_id, line_message_id, user_id, chat_id, message_type, message_text, now),
             )).fetchone()
+            if message_type == "image" and line_message_id:
+                await db.execute("INSERT INTO message_media(message_id) VALUES(?)", (message_row["id"],))
             if user_id and is_countable_message(message_type, message_text):
                 main_room = await (await db.execute(
                     "SELECT value FROM bot_metadata WHERE key=?", ("main_stats_room",)

@@ -9,6 +9,7 @@ from .line_utils import field, source_identity
 from .services import group_name_for
 from .membership_handler import handle_membership
 from .message_handler import handle_message
+from .unsend import handle_unsend
 
 log = logging.getLogger("linebot")
 router = APIRouter()
@@ -31,6 +32,9 @@ async def callback(request: Request):
     api = request.app.state.line_api
     for event in events:
         event_type = str(field(event, "type", default="") or "")
+        if event_type == "unsend":
+            await handle_unsend(event)
+            continue
         if event_type in {"memberJoined", "memberLeft"}:
             await handle_membership(event, api, event_type)
             continue

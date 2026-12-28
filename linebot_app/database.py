@@ -335,6 +335,28 @@ async def initialize_database() -> dict[str, str]:
                     await conn.execute("CREATE INDEX IF NOT EXISTS idx_keyword_reactions_global ON keyword_reactions(keyword, updated_at DESC)")
                     await conn.execute("CREATE INDEX IF NOT EXISTS idx_keyword_items_global ON keyword_reaction_items(keyword, chat_id, position)")
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(8)")
+                if not await conn.fetchval("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=9)"):
+                    await conn.execute("""CREATE TABLE IF NOT EXISTS message_media (
+                        message_id BIGINT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+                        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','processing','ready','failed')),
+                        content_type TEXT, data BYTEA, attempts INTEGER NOT NULL DEFAULT 0,
+                        next_attempt TIMESTAMPTZ NOT NULL DEFAULT now(),
+                        lease_until TIMESTAMPTZ, claim_token TEXT
+                    )""")
+                    await conn.execute("CREATE INDEX IF NOT EXISTS idx_message_media_queue ON message_media(status,next_attempt)")
+                    await conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_user_id_page ON messages(user_id,id DESC)")
+                    await conn.execute("""INSERT INTO message_media(message_id)
+                        SELECT id FROM messages WHERE message_type='image'
+                        AND line_message_id IS NOT NULL AND line_message_id<>''
+                        ON CONFLICT DO NOTHING""")
+                    await conn.execute("INSERT INTO schema_migrations(version) VALUES(9)")
+                if not await conn.fetchval("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=10)"):
+                    await conn.execute("ALTER TABLE messages ADD COLUMN IF NOT EXISTS unsent_at TEXT")
+                    await conn.execute("""CREATE TABLE IF NOT EXISTS unsent_messages (
+                        chat_id TEXT NOT NULL, line_message_id TEXT NOT NULL, unsent_at TEXT NOT NULL,
+                        PRIMARY KEY(chat_id,line_message_id))""")
+                    await conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_unsent_user ON messages(user_id,id DESC) WHERE unsent_at IS NOT NULL")
+                    await conn.execute("INSERT INTO schema_migrations(version) VALUES(10)")
             activity_settings = await conn.fetch(
             "SELECT key, value FROM bot_metadata WHERE key LIKE 'activity_%' OR key LIKE 'role_emoji_%'"
             )

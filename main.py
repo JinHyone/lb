@@ -54,6 +54,8 @@ async def lifespan(app: FastAPI):
         stack.push_async_callback(stop_task, weekly_task)
         from linebot_app.keyword_index import index_loop
         stack.push_async_callback(stop_task, asyncio.create_task(index_loop()))
+        from linebot_app.chat_media import image_storage_loop
+        stack.push_async_callback(stop_task, asyncio.create_task(image_storage_loop(app.state.line_blob_api)))
         yield
 
 
@@ -93,6 +95,11 @@ async def dashboard_home():
 @app.get("/health", include_in_schema=False)
 async def health():
     return {"status": "ok", "service": "line-community-bot"}
+
+
+@app.get("/dashboard-chat-history.js", include_in_schema=False)
+async def dashboard_chat_history_script():
+    return FileResponse(DASHBOARD_DIR / "chat-history.js", media_type="text/javascript")
 
 
 from linebot_app.dashboard import router as dashboard_router, authorize
