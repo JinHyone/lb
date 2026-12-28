@@ -323,6 +323,12 @@ async def initialize_database() -> dict[str, str]:
                     await conn.execute("ALTER TABLE moderation_warnings ADD COLUMN IF NOT EXISTS reason TEXT NOT NULL DEFAULT ''")
                     await conn.execute("ALTER TABLE moderation_warnings ADD COLUMN IF NOT EXISTS cancelled_reason TEXT NOT NULL DEFAULT ''")
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(6)")
+                if not await conn.fetchval("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=7)"):
+                    await conn.execute("""CREATE TABLE IF NOT EXISTS command_access_rules (
+                        scope TEXT NOT NULL CHECK(scope IN ('role','user')), subject TEXT NOT NULL,
+                        command TEXT NOT NULL, enabled BOOLEAN NOT NULL,
+                        PRIMARY KEY(scope,subject,command))""")
+                    await conn.execute("INSERT INTO schema_migrations(version) VALUES(7)")
             activity_settings = await conn.fetch(
             "SELECT key, value FROM bot_metadata WHERE key LIKE 'activity_%' OR key LIKE 'role_emoji_%'"
             )

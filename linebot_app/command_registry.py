@@ -12,6 +12,7 @@ COMMANDS.update({"/성장":"성장 그래프 (7, 90, 전체)","/키워드분석"
 
 COMMAND_ALIASES = {
     "/닉": "nickname_generate",
+    "/키워드": "keyword_settings",
     "/쿨타임설정": "cooldown_settings",
     "/선택": "search_select",
     "/도움말": "help",
@@ -45,29 +46,60 @@ SETTINGS_ALIASES = {"본방": "/본방설정", "관리자방": "/관리자방설
 
 
 SECTIONS = {
-    "개인": [("personal", f"{cmd} — {desc}") for cmd,desc in COMMANDS.items()],
-    '통계': [('stats me','/통계 나 — 내 채팅 통계'), ('stats','/통계 — 본방 누적 통계 (순위는 현재 참여자)'), ('stats user','/통계 @사용자 또는 /통계 번호 — 개인 통계'), ('stats day','/통계 -7 — 7일 전 통계 (최대 365일)'), ('stats all','/통계 전체 — 본방 전체 통계 (순위는 현재 참여자)'), ('stats group','/통계 대화방 — 대화방별 통계')],
-    '분석': [('search_select','/선택 번호 — 최근 검색 결과 선택'), ('user_search','/검색 최근 — 최근 검색 결과 재사용'), ('user_search','/검색 닉네임 — 현재·과거 닉네임 검색 (태그 대신 번호 사용, 5분)'), ('user_report','/유저 @사용자 또는 /유저 번호 — 사용자 정보'), ('nickname_report','/닉변 @사용자 또는 /닉변 번호 — 전체 방의 닉네임 변경 15건'), ('weekly_report','/분석 — 이번 주 활동 분석'), ('weekly_report','/분석 지난주 — 지난주 활동'), ('weekly_report','/분석 이번주 — 이번 주 활동'), ('weekly_report','/분석 한달 — 최근 30일'), ('activity_report','/분석 시간대 — 최근 7일'), ('activity_report','/분석 시간대 30 — 기간 지정 (1~90일)')],
-    '관리': [('warnings','/경고 @사용자 또는 /경고 번호 — 본방 경고 부여'), ('warnings','/경고 취소 @사용자 또는 /경고 취소 번호 — 본방 경고 취소'), ('warnings','/경고 — 본방 경고 현황'), ('warning_alerts','/경고주의 — 본방 경고 기준 도달 조회'), ('low_activity','/소통미달 · /소통미달 -1 — 현재 본방 참여자 소통미달 (오늘·어제)'), ('activity_settings','/설정 소통 — 소통 기준 설정'), ('membership','/입퇴장 — 본방 기록'), ('membership','/입퇴장 전체 — 전체 방 기록'), ('membership','/입퇴장 @사용자 또는 /입퇴장 번호 — 사용자별 전체 방 기록')],
-    '설정': [('cooldown_settings','/쿨타임설정 — 명령어별 쿨타임 조회·변경'), ('nickname_generate','/닉 남자 준이 09 바닐라 — 닉네임 생성'), ('settings_overview','/설정 — 현재 설정'), ('main_room_settings','/설정 본방 · /설정 본방 해제'), ('admin_report_room','/설정 관리자방 · /설정 관리자방 해제'), ('weekly_report','/설정 주간보고 켜기 · /설정 주간보고 끄기'), ('role_settings','/설정 역할 — 역할 이모티콘'), ('permission_settings','/설정 권한 — 직급별 권한'), ('welcome_settings','/설정 환영 — 현재 방 환영 메시지'), ('welcome_settings','/설정 환영 문구 {이름}님, 환영합니다!'), ('welcome_settings','/설정 환영 켜기 · /설정 환영 끄기 · /설정 환영 초기화')],
+    '개인': [
+        ('personal', '/내정보 — 개인 프로필 및 활동 캘린더'),
+        ('personal', '/내순위 — 내 채팅 및 레벨 순위'),
+        ('personal', '/내소통 — 일일 전체 메시지 소통량과 마감 시간'),
+        ('personal', '/내기록 — 개인 활동 최고 기록'),
+        ('personal', '/레벨 — 레벨과 경험치'),
+        ('personal', '/레벨순위 — 누적 경험치 순위'),
+        ('personal', '/성장 — 성장 그래프 (7, 90, 전체)'),
+        ('personal', '/키워드분석 — 키워드 분석 (어제, 7, 30)'),
+    ],
+    '통계': [
+        ('stats me', '/통계 나 — 내 채팅 통계'),
+        ('stats', '/통계 — 본방 누적 통계 (순위는 현재 참여자)'),
+        ('stats user', '/통계 [닉네임·태그·번호·선택] — 개인 통계'),
+        ('stats day', '/통계 -7 — 7일 전 통계 (최대 365일)'),
+        ('stats all', '/통계 전체 — 본방 전체 통계 (순위는 현재 참여자)'),
+        ('stats group', '/통계 대화방 — 본방 통계'),
+    ],
+    '분석': [
+        ('weekly_report', '/분석 [이번주·지난주·한달] — 활동 분석'),
+        ('activity_report', '/분석 시간대 [1~90일] — 시간대별 활동'),
+    ],
+    '관리': [
+        ('warnings', '/경고 [닉네임·태그·번호] — 경고 부여'),
+        ('warnings', '/경고 취소 [닉네임·태그·번호] — 경고 취소'),
+        ('warnings', '/경고 조회 [닉네임·태그·번호] — 경고 횟수·사유'),
+        ('warnings', '/경고 닉네임 | 2 | 사유 — 개수·사유 지정'),
+        ('warning_alerts', '/경고주의 — 경고 주의 대상'),
+        ('low_activity', '/소통미달 [-일수] — 본방 소통미달'),
+        ('activity_settings', '/설정 소통 — 소통 설정'),
+        ('membership', '/입퇴장 [전체·닉네임·태그·번호] — 입퇴장 기록'),
+    ],
+    '설정': [
+        ('cooldown_settings', '/쿨타임설정 — 명령어별 쿨타임 조회·변경'),
+        ('nickname_generate', '/닉 남자 준이 09 바닐라 — 닉네임 생성'),
+        ('settings_overview', '/설정 — 현재 설정'),
+        ('main_room_settings', '/설정 본방 · /설정 본방 해제'),
+        ('admin_report_room', '/설정 관리자방 · /설정 관리자방 해제'),
+        ('weekly_report', '/설정 주간보고 켜기 · /설정 주간보고 끄기'),
+        ('role_settings', '/설정 역할 — 역할 이모티콘'),
+        ('permission_settings', '/설정 권한 — 직급별·개인별 권한'),
+        ('welcome_settings', '/설정 환영 — 현재 방 환영 메시지'),
+        ('welcome_settings', '/설정 환영 문구 {이름}님, 환영합니다!'),
+        ('welcome_settings', '/설정 환영 켜기 · /설정 환영 끄기 · /설정 환영 초기화'),
+        ('keyword_settings', '/키워드 설정 안녕 2 — 자동 응답 등록'),
+        ('keyword_settings', '/키워드 목록 · /키워드 삭제 안녕 · /키워드 취소'),
+    ],
+    '조회': [
+        ('user_search', '/검색 [닉네임·최근] — 대상 검색'),
+        ('search_select', '/선택 번호 — 검색 대상 선택'),
+        ('user_report', '/유저 [닉네임·태그·번호·선택] — 사용자 정보'),
+        ('nickname_report', '/닉변 [닉네임·태그·번호·선택] — 닉네임 변경 이력'),
+    ],
 }
-
-# Keep category entries and permission keys shared with the command registry.
-_lookup_keys = {"user_search", "search_select", "user_report", "nickname_report"}
-SECTIONS["조회"] = [entry for entry in SECTIONS["분석"] if entry[0] in _lookup_keys]
-SECTIONS["분석"] = [entry for entry in SECTIONS["분석"] if entry[0] not in _lookup_keys]
-SECTIONS["조회"].extend([
-    ("user_report", "/유저 닉네임 또는 /유저 선택 — 사용자 정보"),
-    ("nickname_report", "/닉변 닉네임 또는 /닉변 선택 — 닉네임 변경 이력"),
-])
-SECTIONS["통계"].append(("stats user", "/통계 닉네임 또는 /통계 선택 — 개인 통계"))
-SECTIONS["관리"].extend([
-    ("membership", "/입퇴장 닉네임 또는 /입퇴장 선택 — 사용자 입퇴장"),
-    ("warnings", "/경고 조회 닉네임 또는 /경고 조회 번호 — 경고 횟수 조회"),
-    ("warnings", "/경고 닉네임 또는 /경고 취소 닉네임 — 고유 대상 즉시 부여·취소, 동명이인은 번호 선택"),
-    ("warnings", "/경고 검색 닉네임 — 경고 권한으로 대상 검색"),
-    ("warnings", "/경고 닉네임 | 2 | 사유 · /경고 취소 1 | 2 | 사유 — 개수·사유 지정"),
-])
 
 DELEGATION_NAMES = {"경고": "warnings", "경고주의": "warning_alerts", "소통미달": "low_activity", "소통설정": "activity_settings", "입퇴장": "membership", "데이터베이스": "db"}
 DELEGABLE = frozenset(DELEGATION_NAMES.values())
@@ -83,27 +115,43 @@ HELP_TOPICS = {
         "/경고 취소 준이 | 2 | 오인 처리 — 최근 경고 2개 취소",
         "/경고 조회 준이 — 경고 개수와 최근 사유 조회",
         "/경고 검색 준이 — 변경 없이 대상 검색",
-        "태그도 사용할 수 있어요. 동명이인이면 /경고 1 또는 /경고 취소 1로 선택하고 개수·사유를 다시 입력하세요.",
-        "검색 번호는 5분간 유지돼요. 개수는 1~100개, 사유는 최대 500자예요.",
-        "취소할 경고가 요청 개수보다 적으면 아무것도 취소하지 않아요.",
+        "동명이인: /경고 1 | 2 | 사유",
+        "번호 5분 · 개수 1~100 · 사유 최대 500자",
     )),
     "검색": ("user_search", (
         "/검색 준이 — 현재·과거 닉네임 검색",
         "/검색 최근 — 최근 검색 결과 조회",
         "/선택 1 — 검색 대상 선택",
         "/유저 1 · /통계 1 · /경고 1 — 번호로 대상 지정",
-        "검색 결과는 5분간 유지돼요. 각 명령어의 사용 권한이 필요해요.",
+        "검색 번호 유효 시간 · 5분",
+    )),
+    "권한설정": ("permission_settings", (
+        "/권한설정 역할 인증자 경고 허용 — 직급 권한 설정",
+        "/권한설정 개인 @사용자 내정보 차단 — 개인 권한 설정",
+        "/권한설정 개인 @사용자 내정보 기본 — 개인 예외 삭제",
+        "/권한설정 역할 인증자 · /권한설정 개인 @사용자 — 예외 조회",
+        "/권한설정 목록 — 설정 가능한 명령어 조회",
+        "우선순위 · 개인 > 직급 (직급 충돌 시 차단)",
+    )),
+    "키워드": ("keyword_settings", (
+        "/키워드 설정 안녕 2 — 반응 2개 등록 시작",
+        "이후 텍스트·사진·LINE 스티커를 순서대로 보내세요.",
+        "/키워드 목록 — 현재 방의 키워드 조회",
+        "/키워드 삭제 안녕 — 등록 삭제",
+        "/키워드 취소 — 진행 중인 등록 취소",
+        "등록한 키워드와 일치하는 채팅에 응답해요.",
+        "/키워드분석은 채팅 키워드 분석 명령이에요.",
     )),
     "닉": ("nickname_generate", (
         "/닉 남자 준이 09 바닐라 — 복사용 닉네임 생성",
         "성별은 남자·여자, 숫자는 두 자리, 성향은 돔·스위치·섭·바닐라예요.",
-        "관리자 전용이에요. LINE 프로필은 직접 변경해야 해요.",
+        "LINE 프로필은 직접 변경하세요.",
     )),
     "쿨타임설정": ("cooldown_settings", (
         "/쿨타임설정 — 현재 제한 시간 조회",
         "/쿨타임설정 내정보 60 — 60분으로 변경",
         "/쿨타임설정 내정보 해제 — 제한 해제",
-        "명령어별로 분 단위 설정이 가능해요. 관리자에게는 쿨타임이 적용되지 않아요.",
+        "관리자는 쿨타임이 없어요.",
     )),
 }
 
@@ -117,10 +165,23 @@ class CommandSpec:
 _KEYS = set(COMMAND_ALIASES.values()) | {key for entries in SECTIONS.values() for key, _ in entries}
 REGISTRY = {key: CommandSpec(key, tuple(alias for alias, target in COMMAND_ALIASES.items() if target == key), "public" if key in PUBLIC else "delegated" if key in DELEGABLE else "admin", key in HIDDEN) for key in _KEYS}
 
-def allowed(key, *, admin=False, granted=()):
+def allowed(key, *, admin=False, granted=(), access=None, text=""):
     spec = REGISTRY.get(key)
-    if key in {"user_search", "search_select"} and ({"warnings", "membership"} & set(granted)):
+    if not spec:
+        return False
+    if admin:
         return True
+    if access:
+        from .permissions import access_key, PROTECTED
+        if key not in PROTECTED:
+            specific = access_key(key, text) if text else key
+            if specific in access:
+                return bool(access[specific])
+            if key in access:
+                return bool(access[key])
+    if key in {"user_search", "search_select"}:
+        if any(allowed(role_key, granted=granted, access=access) for role_key in ("warnings", "membership")):
+            return True
     return bool(spec and (spec.permission == "public" or admin or (spec.permission == "delegated" and key in granted)))
 
 
@@ -139,6 +200,7 @@ ARGUMENT_RULES = (
     ("permission_settings", r"/권한설정(?:\s+(.+))?", "permission_settings_argument", False),
     ("welcome_settings", r"/환영설정(?:[ \t]+([\s\S]*))?", "welcome_settings_argument", False),
     ("main_room_settings", r"/본방설정(?:[ \t]+(.+))?", "main_room_settings_argument", False),
+    ("keyword_settings", r"/키워드(?:\s+([\s\S]*))?", "keyword_settings_argument", False),
     ("nickname_generate", r"/닉(?:\s+.*)?", None, False),
     ("cooldown_settings", r"/쿨타임설정(?:\s+.*)?", None, False),
     ("search_select", r"/선택(?:\s+.*)?", None, False),
@@ -157,15 +219,14 @@ ANALYSIS_PERIODS = {"/분석": "current", "/분석 이번주": "current", "/분�
 
 
 # Execution routes share the same permission policy as help.
-EXECUTION_ROUTES = {'nickname_generate':'nickname_generate','cooldown_settings':'cooldown_settings','search_select':'search_select','personal': 'personal', 'settings_overview': 'settings_overview', 'user_search': 'user_search', 'activity_report': 'reports', 'admin_report_room': 'reports', 'nickname_report': 'reports', 'user_report': 'reports', 'weekly_report': 'reports', 'main_room_settings': 'main_room_settings', 'help': 'help', 'stats user': 'stats user', 'stats': 'stats_summary', 'stats day': 'stats_summary', 'stats group': 'stats_summary', 'stats all': 'stats all', 'stats me': 'stats me', 'mentions': 'mentions', 'welcome_settings': 'welcome_settings', 'role_settings': 'role_settings', 'permission_settings': 'permission_settings', 'activity_settings': 'activity_settings', 'low_activity': 'low_activity', 'warning_alerts': 'warning_alerts', 'warnings': 'warnings', 'membership': 'membership', 'db': 'db'}
-DENIAL_MESSAGES = {'settings_overview': '사용 권한이 없어요.', 'user_search': '사용 권한이 없어요.', 'activity_report': '사용 권한이 없어요.', 'admin_report_room': '사용 권한이 없어요.', 'nickname_report': '사용 권한이 없어요.', 'user_report': '사용 권한이 없어요.', 'weekly_report': '사용 권한이 없어요.', 'main_room_settings': '🔒 본방 설정은 방장과 관리자만 사용할 수 있어요.', 'stats user': '사용 권한이 없어요.', 'welcome_settings': '🔒 환영 메시지 설정은 방장과 관리자만 사용할 수 있어요.', 'role_settings': '🔒 역할 이모티콘 설정은 관리자 전용이에요.', 'permission_settings': '🔒 권한 설정은 방장과 관리자만 변경할 수 있어요.', 'activity_settings': '🔒 소통 기준 설정은 관리자만 사용할 수 있어요.', 'low_activity': '🔒 소통량 관리 명령어는 관리자만 사용할 수 있어요.', 'warning_alerts': '🔒 경고 관리 명령어는 관리자만 사용할 수 있어요.', 'warnings': '🔒 경고 관리 명령어는 관리자만 사용할 수 있어요.', 'membership': '🔒 입퇴장 기록은 관리자만 조회할 수 있어요.', 'db': '사용 권한이 없어요.'}
+EXECUTION_ROUTES = {'nickname_generate':'nickname_generate','cooldown_settings':'cooldown_settings','search_select':'search_select','personal': 'personal', 'settings_overview': 'settings_overview', 'user_search': 'user_search', 'activity_report': 'reports', 'admin_report_room': 'reports', 'nickname_report': 'reports', 'user_report': 'reports', 'weekly_report': 'reports', 'main_room_settings': 'main_room_settings', 'help': 'help', 'stats user': 'stats user', 'stats': 'stats_summary', 'stats day': 'stats_summary', 'stats group': 'stats_summary', 'stats all': 'stats all', 'stats me': 'stats me', 'mentions': 'mentions', 'welcome_settings': 'welcome_settings', 'role_settings': 'role_settings', 'permission_settings': 'permission_settings', 'keyword_settings':'keyword_settings', 'activity_settings': 'activity_settings', 'low_activity': 'low_activity', 'warning_alerts': 'warning_alerts', 'warnings': 'warnings', 'membership': 'membership', 'db': 'db'}
 
-def resolve_execution(key, *, admin=False, granted=()):
+def resolve_execution(key, *, admin=False, granted=(), access=None, text=""):
     if key is None:
         return None, None
     route = EXECUTION_ROUTES.get(key)
-    if route is None or not allowed(key, admin=admin, granted=granted):
-        return None, DENIAL_MESSAGES.get(key, "사용 권한이 없어요.")
+    if route is None or not allowed(key, admin=admin, granted=granted, access=access, text=text):
+        return None, "사용 권한이 없어요."
     return route, None
 
 
@@ -238,10 +299,10 @@ command_allowed = allowed
 
 
 
-def build_help(activity_standard: str, *, admin=False, granted=(), section='', cooldowns=None) -> str:
-    def allowed(key):
-        return key not in HIDDEN and command_allowed(key, admin=admin, granted=granted)
-    visible = {name: [line for key,line in entries if allowed(key)] for name,entries in SECTIONS.items()}
+def build_help(activity_standard: str, *, admin=False, granted=(), section='', cooldowns=None, access=None) -> str:
+    def allowed(key, text=""):
+        return key not in HIDDEN and command_allowed(key, admin=admin, granted=granted, access=access, text=text)
+    visible = {name: [line for key,line in entries if allowed(key, line.split(maxsplit=1)[0])] for name,entries in SECTIONS.items()}
     visible = {name: lines for name,lines in visible.items() if lines}
     if section:
         topic = section.strip().lstrip("/")
@@ -259,28 +320,27 @@ def build_help(activity_standard: str, *, admin=False, granted=(), section='', c
             if matches: return '\n'.join(['명령어 검색', *matches])
             return '조회할 수 있는 도움말: ' + ', '.join(visible)
         lines = [f'{section} 도움말', *visible[section]]
-        if section in ("조회", "통계", "관리"):
-            lines.append("대상 입력은 해당 명령어에서 @태그, 검색 번호, 닉네임 또는 선택을 사용할 수 있어요. 경고는 닉네임이 한 명이면 바로 처리하고, 여러 명이면 번호를 선택하세요.")
         if section == "조회":
-            lines.append("검색 후 /선택 번호로 대상을 고르면 /유저 선택처럼 사용할 수 있어요. 검색 결과는 5분간 유지돼요.")
+            lines.append("검색 번호 유효 시간 · 5분")
         if section == "개인" and cooldowns:
-            lines.append("쿨타임 · " + " / ".join(f"{key} {value/60:g}분" for key,value in cooldowns.items() if value))
-        if section == '분석': lines.append('본방의 남아 있는 채팅 기록을 분석해요. 핵심 지표, 기간별 비교 그래프, 활동 순위 5명과 시간대별 활동 분포를 이미지로 제공해요.')
-        if section == '관리' and allowed('low_activity'): lines.append('현재 소통 기준: ' + activity_standard)
-        if section == '설정': lines.append('설정 확인: /설정 본방 확인 · /설정 관리자방 확인 · /설정 주간보고 확인 · /설정 소통 확인 · /설정 환영 확인 · /설정 역할 확인 · /설정 권한 확인\n자동 주간 보고는 본방·관리자방 지정 후 켜면 월요일에 지난주 결과를 발송해요.')
+            active = [f"{key} {value/60:g}분" for key,value in cooldowns.items() if value]
+            if active:
+                lines.append("쿨타임 · " + " / ".join(active))
+        if section == "설정":
+            lines.append("설정 조회 · /설정 본방 확인 · /설정 관리자방 확인 · /설정 주간보고 확인")
         return '\n'.join(lines)
-    lines = ["📖 도움말", "카테고리를 선택해 자세한 사용법을 확인하세요."]
+    lines = ["도움말"]
     for name in ("개인", "통계", "조회", "분석", "관리", "설정"):
         if name in visible:
             lines.append(f"/도움말 {name}")
-    lines.append("/도움말 검색 명령어")
+    lines.append("/도움말 검색 [명령어]")
     topics = [f"/도움말 {name}" for name, (key, _) in HELP_TOPICS.items() if allowed(key)]
     if topics:
-        lines.append("명령별 사용법 · " + " · ".join(topics))
+        lines.append(" · ".join(topics))
     return "\n".join(lines)
 
 
-def usage_for(text, *, admin=False, granted=()):
+def usage_for(text, *, admin=False, granted=(), access=None):
     """Use the same visible reference for invalid arguments, not hidden commands."""
     head = text.split(maxsplit=1)[0] if text.strip() else ''
     if not head.startswith('/') or COMMAND_ALIASES.get(head.casefold()) in HIDDEN: return None
@@ -289,7 +349,7 @@ def usage_for(text, *, admin=False, granted=()):
         return None
     head = HEAD_ALIASES.get(head.casefold(), head)
     matches = [line for entries in SECTIONS.values() for key, line in entries
-               if key not in HIDDEN and command_allowed(key, admin=admin, granted=granted)
+               if key not in HIDDEN and command_allowed(key, admin=admin, granted=granted, access=access, text=line.split(maxsplit=1)[0])
                and re.match(re.escape(head) + r"(?:\s|$)", line, re.IGNORECASE)]
     return "\n".join(["명령어 검색", *matches]) if matches else None
 

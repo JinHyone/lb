@@ -269,7 +269,7 @@ def render_personal(command,p):
         if t: bar(40,250,920,n/t); txt(960,285,f'{n/t:.1%}',28,BLUE,'ra')
         else: txt(40,250,'소통 기준 적용 대상 아님',28,MUTED)
         card(0,335,'남은 채팅',('달성 완료' if n>=t else f'{t-n:,}개') if t else '해당 없음'); card(1,335,'마감까지 남은 시간',f"{p['seconds']//3600}시간 {p['seconds']//60%60}분")
-        rule(490); txt(40,515,'최근 7일 유효 채팅',32); chart([(str((today-timedelta(days=i)).day)+'일',p['days'].get((today-timedelta(days=i)).isoformat(),0)) for i in range(6,-1,-1)],580); txt(40,845,'소통량은 전체 메시지, 경험치는 유효 채팅 기준',24,MUTED); im=im.crop((0,0,1000,910))
+        rule(490); txt(40,515,'최근 7일 유효 채팅',32); chart([(str((today-timedelta(days=i)).day)+'일',p['days'].get((today-timedelta(days=i)).isoformat(),0)) for i in range(6,-1,-1)],580); txt(40,845,'소통 · 전체 메시지 / 경험치 · 유효 채팅',24,MUTED); im=im.crop((0,0,1000,910))
     else:
         for i,(label,value) in enumerate([('최고 일일 채팅',f"{p['peak']:,}개"),('최고 주간 채팅',f"{p['peak_week']:,}개"),('최장 연속 활동',f"{p['best']}일"),('현재 연속 활동',f"{p['current']}일")]): card(i,150,label,value)
         rule(445); txt(40,465,'월별 유효 채팅',32); chart([(m[5:]+'월',n) for m,n in p['months']],530); rule(790); txt(40,810,'최근 레벨 달성 기록',32)
@@ -322,6 +322,6 @@ def render_fun(p):
         old=im; im=Image.new('RGB',(1000,old.height+80+48*len(p['rising'])),'white'); im.paste(old,(0,0)); txt(40,old.height,'급상승 키워드',32)
         for i,(word,pct,n) in enumerate(p['rising']):
             txt(40,old.height+52+i*48,word,26,limit=650); txt(960,old.height+52+i*48,'새로운 키워드' if pct is None else f'+{pct:,}%',24,'#26835A','ra')
-    if p.get('index_pending') and items: txt(40,im.height-42,'집계 진행 중 · 현재까지의 결과',22,'#687386')
+    if p.get('index_pending') and items: txt(40,im.height-42,'집계 진행 중',22,'#687386')
     if p.get('note'): txt(40,im.height-42,p['note'],19,'#687386')
     return png_bytes(im)

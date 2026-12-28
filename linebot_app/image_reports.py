@@ -134,14 +134,14 @@ def fallback_bar(label,n,maximum):
     track=fallback_box([fallback_box([{'type':'filler'}],height='10px',width=f'{width}%',backgroundColor=FALLBACK_GREEN,cornerRadius='4px')] if width else [{'type':'filler'}],height='10px',backgroundColor='#E2E8F0',cornerRadius='4px')
     return fallback_box([fallback_row(label,f'{n:,}개'),track],spacing='xs')
 def fallback_bubble(title,subtitle,items):
-    return {'type':'bubble','size':'giga','header':fallback_box([fallback_text(title,'xl','#FFFFFF',True),fallback_text(subtitle,'xs','#B7C8D9')],backgroundColor=FALLBACK_NAVY,paddingAll='20px',spacing='sm'),'body':fallback_box(items,spacing='md',paddingAll='20px'),'footer':fallback_box([fallback_text('관리자 전용','xs',FALLBACK_GRAY)],backgroundColor='#F1F5F9')}
+    return {'type':'bubble','size':'giga','header':fallback_box([fallback_text(title,'xl','#FFFFFF',True),fallback_text(subtitle,'xs','#B7C8D9')],backgroundColor=FALLBACK_NAVY,paddingAll='20px',spacing='sm'),'body':fallback_box(items,spacing='md',paddingAll='20px')}
 def fallback_profile(name,metrics,days):
     return fallback_bubble('사용자 종합 정보',name,[fallback_section('활동 정보'),*[fallback_row(k,v) for k,v in metrics[:5]],fallback_sep(),fallback_section('최근 7일 활동'),*[fallback_bar(k,v,max(n for _,n in days)) for k,v in days],fallback_sep(),fallback_section('관리 정보'),*[fallback_row(k,v) for k,v in metrics[5:]]])
 def fallback_history(name,records):
-    items=[fallback_section(name),fallback_text(f'최근 변경 {len(records)}건 표시',color=FALLBACK_GRAY)]
+    items=[fallback_section(name)]
     for r in records: items += [fallback_sep(),fallback_text(f"{r['old_name']} → {r['new_name']}", 'md',bold=True),fallback_text(r['changed_at'], 'xs',FALLBACK_GRAY)]
     if not records: items.append(fallback_text('변경 기록이 없습니다.'))
-    return fallback_bubble('닉네임 변경 기록','최신 변경순',items)
+    return fallback_bubble('닉네임 변경 기록',f'{len(records)}건',items)
 def fallback_activity(name,days,counts,heat):
     total=sum(counts); peak=max(counts); labels=[f'{i:02d}~{i+3:02d}시' for i in range(0,24,3)]
     items=[fallback_text(f'{total:,}개','xxl',FALLBACK_GREEN,True),fallback_row('최다 활동',labels[counts.index(peak)] if total else '기록 없음'),fallback_sep(),*[fallback_bar(k,v,peak) for k,v in zip(labels,counts)],fallback_sep(),fallback_section('요일별 활동 패턴'),fallback_box([fallback_text('요일','xxs'),*[fallback_text(f'{i:02d}','xxs') for i in range(0,24,3)]],'horizontal')]

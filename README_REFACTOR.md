@@ -254,8 +254,8 @@ Totals, activity counts, trends and concentration retain departed users. Only ra
 - 마이그레이션 4: 완료된 날짜의 주인공 순위를 트랜잭션으로 저장. 30초마다 확인하며 재시작 시 누락 날짜를 보충한다. 과거 데이터는 최초 실행 시 현재 저장된 일별 통계로 확정한다. 공동 1위 포함, 확정 이후 수정은 반영하지 않는다. 지연 도착 메시지는 확정 이후 반영되지 않는다.
 - 키워드 테스트의 DB 의존성 지연 로딩, PNG 렌더링 및 확정 SQL 호출 단위 테스트 추가. 실제 PostgreSQL 연동 미검증.
 
-### 기존 /키워드 비활성화
-- 명령어 및 도움말, 권한 설정에서 제거. 기존 반응 데이터와 자동 반응은 유지하며 대기 설정 세션은 처리하지 않음. /키워드분석 유지.
+### 이전 /키워드 비활성화 이력
+- 이후 /키워드 설정과 사용자별 등록 세션을 다시 활성화했습니다. /키워드분석은 별도 기능입니다.
 
 ### Keyword quality update
 Keyword rankings use distinct message counts, distinct author counts and previous-period inverse frequency. Kiwi remains optional; fallback strips common Korean endings heuristically. Analysis runs off the event loop. Install kiwipiepy separately if a compatible wheel is available; fallback is not full morphological analysis. No schema changes.
@@ -305,3 +305,14 @@ Keyword rankings use distinct message counts, distinct author counts and previou
 
 ### 도움말 유지 관리
 명령어를 추가·변경·삭제할 때 command_registry.py의 명령 등록, 권한, SECTIONS와 HELP_TOPICS를 함께 갱신합니다. /도움말 목록과 /도움말 명령이름의 예시, 검색·태그·번호·쿨타임 사용법을 확인하고 도움말 테스트를 실행합니다.
+
+### 인증자와 명령어 권한
+- /역할설정 인증자 🔖 로 인증자 직급의 닉네임 이모티콘을 설정합니다. 초기화는 /역할설정 인증자 초기화입니다.
+- /권한설정 역할 인증자 경고 허용
+- /권한설정 개인 @사용자 내정보 차단
+- /권한설정 개인 @사용자 내정보 기본
+- /권한설정 역할 인증자 또는 /권한설정 개인 @사용자로 별도 설정을 조회합니다.
+- /권한설정 목록에서 설정 가능한 명령어를 확인합니다. 개인 예외가 직급보다 우선하고, 여러 직급의 충돌은 차단이 우선합니다. 기본은 별도 예외를 삭제합니다. 기존 직급 권한이 있으면 기본값에 적용됩니다.
+- 권한·역할·본방·관리자방·DB 설정과 /닉은 관리자 전용입니다. 방장·관리자 및 ADMIN_USER_IDS는 기존처럼 권한 제한에서 제외됩니다.
+- /키워드 설정 안녕 2 후 텍스트·사진·LINE 스티커를 두 번 보내면 현재 방에 등록합니다. /키워드 목록, /키워드 삭제 안녕, /키워드 취소를 지원합니다.
+- 설정은 같은 방과 사용자에 한정되며 15분 후 만료됩니다. 사진 응답은 공개 HTTPS 주소 설정이 필요합니다. /키워드분석은 별도 기능입니다.

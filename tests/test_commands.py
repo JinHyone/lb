@@ -38,17 +38,13 @@ class CommandParsingTests(unittest.TestCase):
         self.assertEqual(command.name, "permission_settings")
         self.assertEqual(command.permission_settings_argument, "부방장 경고 허용")
 
-    def test_legacy_keyword_disabled(self):
-        from linebot_app.command_registry import build_help, usage_for, DELEGATION_NAMES
+    def test_keyword_reenabled(self):
+        from linebot_app.command_registry import build_help, usage_for
         for command in ("/키워드", "/키워드 설정 안녕 3", "/키워드 목록", "/키워드 취소", "/키워드 삭제 안녕"):
-            self.assertIsNone(parse_command(command).name)
-            self.assertIsNone(usage_for(command, admin=True))
+            self.assertEqual(parse_command(command).name, "keyword_settings")
+        self.assertIn("/키워드", build_help("", admin=True, section="설정"))
         for command in ("/키워드분석", "/키워드분석 7"):
             self.assertEqual(parse_command(command).name, "personal")
-        for section in ("", "관리", "키워드"):
-            help_text = build_help("", admin=True, section=section)
-            self.assertNotRegex(help_text, r"/키워드(?:\s|$)")
-        self.assertNotIn("키워드", DELEGATION_NAMES)
 
     def test_welcome_settings_argument_is_preserved(self):
         command = parse_command("/환영설정 문구 {이름}님, 환영합니다!")

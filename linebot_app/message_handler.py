@@ -40,6 +40,7 @@ ROLE_EMOJIS = {
     "방장": "",
     "관리자": "",
     "부방장": "",
+    "인증자": "",
     "여자": "",
     "남자미클": "",
     "남자노미클": "",
@@ -295,11 +296,26 @@ async def handle_message(request: Request, event, api):
     if permission_row and permission_row[0]:
         try:
             role_permissions = json.loads(permission_row[0])
+            if not isinstance(role_permissions, dict):
+                role_permissions = {}
         except (TypeError, ValueError):
             role_permissions = {}
-    caller_role = next((r for r in ("방장", "관리자", "부방장", "여자", "남자미클", "남자노미클") if r in matched_roles), None)
-    command_permissions = (role_permissions.get(caller_role, []) or []) if caller_role else []
-    # Legacy keyword setup sessions are inactive; saved reactions remain available.
+    command_permissions = sorted({key for role in matched_roles for key in role_permissions.get(role, [])})
+    from linebot_app.permissions import load_access
+    async with db_connect() as db:
+        access_rules = await load_access(db, matched_roles, user_id)
+
+    # Setup messages are bound to the initiating user and room, and permission is rechecked.
+    from linebot_app.command_registry import allowed
+    if user_id and (not text or not stripped.startswith("/")) and allowed(
+        "keyword_settings", admin=elevated_admin, granted=command_permissions, access=access_rules
+    ):
+        from linebot_app.keyword_reactions import consume_setup
+        setup_reply = await consume_setup(request, message, chat_id, user_id, permitted=True)
+        if setup_reply:
+            await send_response(api, event, text_parts=[setup_reply], suppress_errors=True,
+                                chat_id=chat_id, event_id=event_id)
+            return
 
     if message_type != "text" or not text:
         return
@@ -323,6 +339,7 @@ async def handle_message(request: Request, event, api):
         manager_role=manager_role,
         reply_parts=reply_parts,
         claim=claim,
+        access_rules=access_rules,
     )
     result = await execute_command(context)
     claim = result.claim
@@ -435,6 +452,7 @@ class CommandContext:
     claim: tuple[str, list[int]] | None
     warning_amount: int = 1
     warning_reason: str = ""
+    access_rules: dict | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -447,13 +465,13 @@ class CommandResult:
 async def execute_command(context: CommandContext) -> CommandResult:
     """Authorize and dispatch; return a response plan and pending mention claim."""
     command = context.parsed.name
-    route, denial = resolve_execution(command, admin=context.elevated_admin, granted=context.command_permissions)
+    route, denial = resolve_execution(command, admin=context.elevated_admin, granted=context.command_permissions, access=getattr(context, "access_rules", None), text=context.stripped)
     if denial:
         context.reply_parts.append(denial)
         return CommandResult(claim=context.claim)
     if command is None and context.stripped.startswith("/"):
         from linebot_app.command_registry import usage_for
-        usage = usage_for(context.stripped, admin=context.elevated_admin, granted=context.command_permissions)
+        usage = usage_for(context.stripped, admin=context.elevated_admin, granted=context.command_permissions, access=getattr(context, "access_rules", None))
         if usage:
             context.reply_parts.append(usage)
         return CommandResult(claim=context.claim)
@@ -621,11 +639,11 @@ async def _command_personal(context: CommandContext) -> CommandResult:
                     return CommandResult(claim=claim, messages=(await asyncio.wait_for(message(payload("fun", data)), timeout=8),))
             except asyncio.TimeoutError:
                 log.warning("키워드 분석 응답 시간 초과: %s", stripped)
-                reply_parts.append("키워드 분석에 시간이 오래 걸리고 있어요. 잠시 후 다시 시도하거나 짧은 기간으로 조회해 주세요.")
+                reply_parts.append("키워드 분석 시간 초과 · /키워드분석 어제로 재시도해 주세요.")
                 return CommandResult(claim=claim)
             except Exception:
                 log.exception("키워드 분석 실패: %s", stripped)
-                reply_parts.append("키워드 분석 중 오류가 발생했어요. 관리자에게 문의해 주세요.")
+                reply_parts.append("키워드 분석 오류가 발생했어요.")
                 return CommandResult(claim=claim)
         else:
             data = await report(stripped, user_id, sender_display_name, context.api)
@@ -657,7 +675,7 @@ async def _command_settings_overview(context: CommandContext) -> CommandResult:
         admin_name = (await group_name_for(admin, api) or "이름 미확인") if admin else "미설정"
         if stripped == "/설정 본방 확인": reply_parts.append(f"본방: {main_name}")
         elif stripped == "/설정 주간보고 확인": reply_parts.append(f"자동 주간 보고: {'켜짐' if enabled == 'true' else '꺼짐'}")
-        else: reply_parts.append(f"봇 설정\n본방: {main_name}\n관리자방: {admin_name}\n자동 주간 보고: {'켜짐' if enabled == 'true' else '꺼짐'}\n\n상세 사용법: /도움말 설정")
+        else: reply_parts.append(f"봇 설정\n본방: {main_name}\n관리자방: {admin_name}\n자동 주간 보고: {'켜짐' if enabled == 'true' else '꺼짐'}")
     return CommandResult(claim=claim)
 
 
@@ -788,7 +806,7 @@ async def _command_help(context: CommandContext) -> CommandResult:
             cooldowns = await settings_for(db)
     reply_parts.append(build_help(
         f"{configured_group_emoji_label()} · 남성 {MALE_DAILY_MIN_MESSAGES}개 / 여성 {FEMALE_DAILY_MIN_MESSAGES}개",
-        admin=elevated_admin, granted=command_permissions, section=stripped.partition(" ")[2], cooldowns=cooldowns
+        admin=elevated_admin, granted=command_permissions, section=stripped.partition(" ")[2], cooldowns=cooldowns, access=context.access_rules
     ))
     return CommandResult(claim=claim)
 
@@ -963,11 +981,9 @@ async def _command_welcome_settings(context: CommandContext) -> CommandResult:
         reply_parts.append(
             "👋 입장 환영 메시지 설정\n━━━━━━━━━━━━━━\n"
             f"상태: {state}\n문구: {message}\n\n"
-            "사용법:\n"
-            "/환영설정 켜기\n/환영설정 끄기\n"
+            "/환영설정 켜기 · /환영설정 끄기\n"
             "/환영설정 문구 {이름}님, 환영합니다!\n"
-            "/환영설정 초기화\n"
-            "※ 문구에 {이름}을 넣으면 입장한 사람의 닉네임으로 바뀝니다."
+            "/환영설정 초기화"
         )
     elif argument == "켜기":
         if not welcome_config.get("message"):
@@ -1026,14 +1042,14 @@ async def _command_role_settings(context: CommandContext) -> CommandResult:
     else:
         parts = parsed.role_settings_argument.split(maxsplit=1)
         role_aliases = {
-            "방장": "방장", "관리자": "관리자", "부방장": "부방장", "여자": "여자",
+            "방장": "방장", "관리자": "관리자", "부방장": "부방장", "인증자": "인증자", "여자": "여자",
             "남자미클": "남자미클", "남자노미클": "남자노미클",
         }
         role = role_aliases.get(parts[0])
         if not role or len(parts) != 2:
             reply_parts.append(
                 "❌ 형식이 올바르지 않아요. 예: /역할설정 방장 (원하는 이모티콘)\n"
-                "가능한 역할: 방장, 관리자, 부방장, 여자미클, 남자미클, 남자노미클"
+                "가능한 역할: 방장, 관리자, 부방장, 인증자, 여자, 남자미클, 남자노미클"
             )
         else:
             emoji = "" if parts[1].strip() == "초기화" else parts[1].strip()
@@ -1058,34 +1074,59 @@ async def _command_role_settings(context: CommandContext) -> CommandResult:
 
 
 async def _command_permission_settings(context: CommandContext) -> CommandResult:
-    user_id = context.user_id
-    permission_settings_argument = context.parsed.permission_settings_argument
-    role_permissions = context.role_permissions
-    owner_role = context.owner_role
-    manager_role = context.manager_role
-    reply_parts = context.reply_parts
-    claim = context.claim
-    if not permission_settings_argument:
-        lines = ["🔐 직급별 명령어 권한", "━━━━━━━━━━━━━━", "사용법: /권한설정 직급 명령어 허용|차단", "예: /권한설정 부방장 경고 허용", "", "설정 가능한 직급: 부방장, 여자, 남자미클, 남자노미클", "명령어: 경고, 경고주의, 소통미달, 소통설정, 입퇴장, 데이터베이스"]
-        for role_name in ("부방장", "여자", "남자미클", "남자노미클"):
-            granted = [key for key in role_permissions.get(role_name, []) if key != "keyword_settings"]
-            lines.append(f"\n{role_name}: " + (", ".join(granted) if granted else "허용된 명령어 없음"))
-        reply_parts.append("\n".join(lines))
-    else:
-        parts = permission_settings_argument.split()
-        role_aliases = {"부방장": "부방장", "여자": "여자", "남자미클": "남자미클", "남자노미클": "남자노미클"}
-        command_aliases = DELEGATION_NAMES
-        if len(parts) != 3 or parts[0] not in role_aliases or parts[1] not in command_aliases or parts[2] not in {"허용", "차단"}:
-            reply_parts.append("❌ 사용법: /권한설정 직급 명령어 허용|차단\n예: /권한설정 부방장 경고 허용")
+    from linebot_app.permissions import ASSIGNABLE_ROLES, command_catalog, parse_access_edit, set_access, list_access
+    reply = context.reply_parts
+    args = context.parsed.permission_settings_argument.strip()
+    if args == "목록":
+        reply.append("설정 가능한 명령어 · " + ", ".join(sorted(command_catalog())))
+        return CommandResult(claim=context.claim)
+    if not args:
+        reply.append("\n".join([
+            "명령어 권한 설정",
+            "/권한설정 역할 인증자 경고 허용",
+            "/권한설정 개인 @사용자 내정보 차단",
+            "/권한설정 개인 @사용자 내정보 기본",
+            "/권한설정 역할 인증자 — 설정 조회",
+            "/권한설정 개인 @사용자 — 설정 조회",
+            "/권한설정 목록 — 명령어 목록",
+        ]))
+        return CommandResult(claim=context.claim)
+    if args.startswith(("역할 ", "개인 ")) and len(args.split()) == 2:
+        scope, subject = args.split(maxsplit=1)
+        if scope == "역할" and subject not in ASSIGNABLE_ROLES:
+            reply.append("설정 가능한 직급을 입력해 주세요.")
+            return CommandResult(claim=context.claim)
+        if scope == "개인" and context.targets:
+            if len(context.targets) != 1:
+                reply.append("사용자를 한 명만 태그해 주세요.")
+                return CommandResult(claim=context.claim)
+            subject = context.targets[0]
+        rows = await list_access("role" if scope == "역할" else "user", subject)
+        labels = {value: name for name, value in command_catalog().items()}
+        reply.append("\n".join(["명령어 권한 예외", *[
+            f"• {labels.get(row['command'], row['command'])} · {'허용' if row['enabled'] else '차단'}"
+            for row in rows
+        ]]) if rows else "별도 권한 설정이 없어요.")
+        return CommandResult(claim=context.claim)
+    try:
+        subject_part, command_name, command_key, action = parse_access_edit(args)
+        if subject_part.startswith("개인 "):
+            scope = "user"
+            subject = subject_part[3:].strip()
+            if context.targets:
+                if len(context.targets) != 1:
+                    raise ValueError("사용자를 한 명만 태그해 주세요.")
+                subject = context.targets[0]
         else:
-            role_name, command_name, action = role_aliases[parts[0]], command_aliases[parts[1]], parts[2]
-            if role_name == "부방장" and owner_role is False and manager_role is False and user_id not in ADMIN_USER_IDS:
-                reply_parts.append("🔒 권한이 없어요.")
-            else:
-                from linebot_app.permissions import update_role_permission
-                await update_role_permission(role_name, command_name, action == "허용")
-                reply_parts.append(f"✅ {role_name} 직급의 '{parts[1]}' 명령어를 {action}했어요.")
-    return CommandResult(claim=claim)
+            scope = "role"
+            subject = subject_part.removeprefix("역할 ").strip()
+            if subject not in ASSIGNABLE_ROLES:
+                raise ValueError("설정 가능한 직급을 입력해 주세요.")
+        await set_access(scope, subject, command_key, {"허용": True, "차단": False, "기본": None}[action])
+        reply.append(f"{'개인' if scope == 'user' else subject} · /{command_name} · {action} 적용")
+    except (ValueError, IndexError) as exc:
+        reply.append(str(exc) + "\n사용법 /권한설정 역할 인증자 경고 허용")
+    return CommandResult(claim=context.claim)
 
 
 async def _command_activity_settings(context: CommandContext) -> CommandResult:
@@ -1099,7 +1140,6 @@ async def _command_activity_settings(context: CommandContext) -> CommandResult:
             f"남성 하루 기준: {MALE_DAILY_MIN_MESSAGES}개\n\n"
             f"여성 이모티콘: {', '.join(FEMALE_GROUP_EMOJIS)}\n"
             f"여성 하루 기준: {FEMALE_DAILY_MIN_MESSAGES}개\n\n"
-            "변경 명령어:\n"
             "/소통설정 남성기준 90\n/소통설정 여성기준 70\n"
             f"/소통설정 남성이모티콘 {','.join(MALE_GROUP_EMOJIS) or '이모티콘목록'}\n"
             f"/소통설정 여성이모티콘 {','.join(FEMALE_GROUP_EMOJIS) or '이모티콘목록'}"
@@ -1161,6 +1201,9 @@ async def _command_keyword_settings(context: CommandContext) -> CommandResult:
     keyword_settings_argument = context.parsed.keyword_settings_argument
     reply_parts = context.reply_parts
     claim = context.claim
+    if not user_id:
+        reply_parts.append("사용자 정보를 확인할 수 없어요.")
+        return CommandResult(claim=claim)
     parts = keyword_settings_argument.split(maxsplit=1)
     if not parts:
         reply_parts.append("사용법:\n/키워드 설정 안녕 3\n/키워드 목록\n/키워드 삭제 안녕\n/키워드 취소")
@@ -1174,13 +1217,17 @@ async def _command_keyword_settings(context: CommandContext) -> CommandResult:
             if not 1 <= expected <= 5:
                 raise ValueError("반응 개수는 1~5 사이여야 해요.")
             async with db_connect() as db:
-                await db.execute("DELETE FROM keyword_setup_sessions WHERE chat_id=? AND admin_user_id=?", (chat_id, user_id))
-                await db.execute("DELETE FROM keyword_setup_items WHERE chat_id=? AND admin_user_id=?", (chat_id, user_id))
-                await db.execute("INSERT INTO keyword_setup_sessions(chat_id,admin_user_id,keyword,expected_count,created_at) VALUES(?,?,?,?,?) ON CONFLICT(chat_id,admin_user_id) DO UPDATE SET keyword=excluded.keyword, expected_count=excluded.expected_count, created_at=excluded.created_at", (chat_id, user_id, keyword, expected, iso_now()))
-                await db.commit()
-            reply_parts.append(f"🛠️ 키워드 '{keyword}' 설정을 시작해요.\n반응 메시지 {expected}개를 차례대로 보내 주세요. 텍스트·사진·LINE 스티커를 지원해요.\n설정 취소: /키워드 취소")
+                async with db.conn.transaction():
+                    await db.execute("DELETE FROM keyword_setup_sessions WHERE chat_id=? AND admin_user_id=?", (chat_id, user_id))
+                    await db.execute("DELETE FROM keyword_setup_items WHERE chat_id=? AND admin_user_id=?", (chat_id, user_id))
+                    await db.execute("INSERT INTO keyword_setup_sessions(chat_id,admin_user_id,keyword,expected_count,created_at) VALUES(?,?,?,?,?)", (chat_id, user_id, keyword, expected, iso_now()))
+            reply_parts.append(f"🛠️ 키워드 '{keyword}' 설정\n텍스트·사진·스티커 {expected}개를 보내 주세요.\n설정 취소: /키워드 취소")
         except ValueError as exc:
             reply_parts.append(f"❌ {exc}")
+    elif parts == ["취소"]:
+        from linebot_app.keyword_reactions import cancel_setup
+        await cancel_setup(chat_id, user_id)
+        reply_parts.append("키워드 설정을 취소했어요.")
     elif parts[0] == "삭제" and len(parts) == 2:
         keyword = parts[1].strip()
         async with db_connect() as db:
@@ -1193,7 +1240,7 @@ async def _command_keyword_settings(context: CommandContext) -> CommandResult:
             rows = await (await db.execute("SELECT r.keyword, COUNT(i.id) AS item_count FROM keyword_reactions r LEFT JOIN keyword_reaction_items i ON i.chat_id=r.chat_id AND i.keyword=r.keyword WHERE r.chat_id=? GROUP BY r.keyword ORDER BY r.keyword", (chat_id,))).fetchall()
         reply_parts.append("📚 등록된 키워드\n" + ("\n".join(f"• {row['keyword']} ({row['item_count']}개)" for row in rows) if rows else "등록된 키워드가 없어요."))
     else:
-        reply_parts.append("❌ 사용법: /키워드 설정 (키워드) (1~5) / /키워드 목록 / /키워드 삭제 (키워드) / /키워드 취소")
+        reply_parts.append("사용법 /키워드 설정 [키워드] [1~5] · /키워드 목록 · /키워드 삭제 [키워드] · /키워드 취소")
     return CommandResult(claim=claim)
 
 
@@ -1286,13 +1333,13 @@ async def _command_warning_alerts(context: CommandContext) -> CommandResult:
                HAVING COUNT(*) >= ? ORDER BY n DESC, target_id LIMIT 50""",
             (chat_id, WARNING_ALERT_THRESHOLD),
         )).fetchall()
-    lines = ["🚨 본방 경고 기준 도달 사용자", "━━━━━━━━━━━━━━", f"주의 기준: 경고 {WARNING_ALERT_THRESHOLD}회 이상", ""]
+    lines = [f"본방 경고주의 · {WARNING_ALERT_THRESHOLD}회 이상"]
     if not rows:
-        lines.append("현재 기준에 도달한 사용자가 없어요.")
+        lines.append("대상 없음")
     else:
         for row in rows:
             name = await display_name_for(source_type, raw_chat_id, row["target_id"], api)
-            lines.append(f"🚨 {name or row['target_id']} — 경고 {int(row['n'])}회 · 관리자 확인 필요")
+            lines.append(f"• {name or row['target_id']} · 경고 {int(row['n'])}회")
     reply_parts.append("\n".join(lines))
     return CommandResult(claim=claim)
 
@@ -1423,26 +1470,22 @@ async def _command_membership(context: CommandContext) -> CommandResult:
             rows, first_join, last_left = await membership_history(scope_chat_id, target_id, 30)
         if target_id:
             name = await display_name_for(source_type, raw_chat_id, target_id, api)
-            lines = [f"👤 {name or target_id}님의 입퇴장 기록", "━━━━━━━━━━━━━━",
-                     f"🌱 첫 입장: {format_datetime(first_join)}",
-                     f"👋 마지막 퇴장: {format_datetime(last_left)}", "",
-                     "📋 최근 기록 · 전체 대화방"]
+            lines = [f"{name or target_id} · 입퇴장",
+                     f"첫 입장: {format_datetime(first_join)}",
+                     f"마지막 퇴장: {format_datetime(last_left)}"]
         else:
-            lines = ["📋 본방 입퇴장 기록" if not argument else "📋 전체 대화방 입퇴장 기록", "━━━━━━━━━━━━━━",
-                     "최근 기록 30건 · 관리자 전용"]
+            lines = ["본방 입퇴장" if not argument else "전체 방 입퇴장"]
         if not rows:
-            lines.append("\n기록이 없어요. 봇이 입퇴장 이벤트를 받기 시작한 이후의 기록만 조회할 수 있어요.")
+            lines.append("기록 없음 · 봇 수신 이후 기록만 조회 가능")
         else:
-            now_local = datetime.now(ZoneInfo(TIMEZONE_NAME))
             rooms = {}
             for row in rows:
                 rooms.setdefault(row["chat_id"], []).append(row)
-            lines.append(f"조회된 방 {len(rooms)}개 · 기록 {len(rows)}건")
             for room_rows in rooms.values():
                 room_id = room_rows[0]["chat_id"] or ""
                 room_label = next((r["chat_name"] for r in room_rows if r["chat_name"]), None) or f"대화방 ({room_id[-6:]})"
                 room_label = await group_name_for(room_id, api, force=True, fallback=room_label)
-                lines.extend(["", "━━━━━━━━━━━━━━", f"🏠 {room_label} · {len(room_rows)}건", "━━━━━━━━━━━━━━"])
+                lines.extend(["", f"{room_label} · {len(room_rows)}건"])
                 for row in room_rows:
                     member_id = row["user_id"]
                     row_chat_id = row["chat_id"] or ""
@@ -1457,18 +1500,10 @@ async def _command_membership(context: CommandContext) -> CommandResult:
                         if event_dt.tzinfo is None:
                             event_dt = event_dt.replace(tzinfo=timezone.utc)
                         event_local = event_dt.astimezone(ZoneInfo(TIMEZONE_NAME))
-                        days_ago = max(0, (now_local.date() - event_local.date()).days)
-                        ago_label = "오늘" if days_ago == 0 else "어제" if days_ago == 1 else f"{days_ago}일 전"
                         time_label = event_local.strftime("%Y.%m.%d %H:%M")
                     except (ValueError, TypeError):
-                        ago_label, time_label = "날짜 확인 불가", format_datetime(row["occurred_at"])
-                    lines.extend([
-                        "",
-                        f"{label} · {member_name or '알 수 없는 사용자'}",
-                        f"🕒 {ago_label} · {time_label}",
-                    ])
-        if not target_id:
-            lines.append("\n특정 사용자 조회: /입퇴장 사용자ID 또는 /입퇴장 @사용자")
+                        time_label = format_datetime(row["occurred_at"])
+                    lines.append(f"{label} · {member_name or '이름 미확인'} · {time_label}")
         if argument or scope_chat_id:
             reply_parts.append("\n".join(lines)[:MAX_REPLY_CHARS])
     return CommandResult(claim=claim)
@@ -1489,9 +1524,7 @@ async def _command_db(context: CommandContext) -> CommandResult:
     except Exception:
         log.exception("DB JSON 내보내기 실패")
         reply_parts.append(
-            "❌ 데이터베이스 내보내기에 실패했어요.\n"
-            "잠시 후 다시 시도해 주세요.\n"
-            "문제가 계속되면 관리자에게 문의해 주세요."
+            "데이터베이스 내보내기에 실패했어요."
         )
     return CommandResult(claim=claim)
 
@@ -1514,6 +1547,7 @@ COMMAND_HANDLERS = {
     'welcome_settings': _command_welcome_settings,
     'role_settings': _command_role_settings,
     'permission_settings': _command_permission_settings,
+    'keyword_settings': _command_keyword_settings,
     'activity_settings': _command_activity_settings,
     'low_activity': _command_low_activity,
     'warning_alerts': _command_warning_alerts,
