@@ -9,6 +9,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
 
 load_dotenv()
 
@@ -81,25 +82,22 @@ async def operational_metrics(request: Request, call_next):
 
 
 DASHBOARD_DIR = Path(__file__).resolve().parent / "linebot_app" / "web"
+if (DASHBOARD_DIR / "dist").is_dir():
+    app.mount("/dashboard-assets", StaticFiles(directory=DASHBOARD_DIR / "dist"), name="dashboard-assets")
 
 
 @app.get("/", include_in_schema=False)
 async def dashboard_home():
-    """Serve the dark operations dashboard; the data API remains token-protected."""
-    dashboard_file = DASHBOARD_DIR / "index.html"
+    """Serve the React dashboard; the data API remains token-protected."""
+    dashboard_file = DASHBOARD_DIR / "dist" / "index.html"
     if not dashboard_file.is_file():
-        return {"status": "ok", "service": "line-community-bot"}
+        raise HTTPException(status_code=503, detail="대시보드 빌드가 필요합니다.")
     return FileResponse(dashboard_file, media_type="text/html; charset=utf-8")
 
 
 @app.get("/health", include_in_schema=False)
 async def health():
     return {"status": "ok", "service": "line-community-bot"}
-
-
-@app.get("/dashboard-chat-history.js", include_in_schema=False)
-async def dashboard_chat_history_script():
-    return FileResponse(DASHBOARD_DIR / "chat-history.js", media_type="text/javascript")
 
 
 from linebot_app.dashboard import router as dashboard_router, authorize

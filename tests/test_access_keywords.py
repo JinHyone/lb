@@ -1,11 +1,19 @@
 import unittest
 from datetime import datetime, timezone, timedelta
 from linebot_app.command_registry import allowed, build_help, parse_command, resolve_execution
-from linebot_app.permissions import effective_rules, parse_access_edit, command_catalog, PROTECTED
+from linebot_app.permissions import effective_rules, parse_access_edit, command_catalog, fixed_command_catalog, PROTECTED
 from linebot_app.keyword_reactions import image_type, session_alive
 
 
 class AccessTests(unittest.TestCase):
+    def test_nickname_is_visible_but_admin_only(self):
+        self.assertEqual(fixed_command_catalog()["/닉"], "nickname_generate")
+        self.assertNotIn("닉", command_catalog())
+        self.assertFalse(allowed("nickname_generate", access={"nickname_generate": True}))
+        self.assertTrue(allowed("nickname_generate", admin=True))
+        with self.assertRaisesRegex(ValueError, "관리자 전용"):
+            parse_access_edit("역할 인증자 닉 허용")
+
     def test_precedence(self):
         rows = [
             dict(scope="role", subject="인증자", command="warnings", enabled=True),

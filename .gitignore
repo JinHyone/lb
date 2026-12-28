@@ -8,3 +8,4 @@ bot.db-shm
 bot.db-wal
 backups/
 README.md
+node_modules/

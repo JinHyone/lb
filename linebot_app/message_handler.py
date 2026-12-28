@@ -1066,11 +1066,12 @@ async def _command_role_settings(context: CommandContext) -> CommandResult:
 
 
 async def _command_permission_settings(context: CommandContext) -> CommandResult:
-    from linebot_app.permissions import ASSIGNABLE_ROLES, command_catalog, parse_access_edit, set_access, list_access
+    from linebot_app.permissions import ASSIGNABLE_ROLES, command_catalog, fixed_command_catalog, parse_access_edit, set_access, list_access
     reply = context.reply_parts
     args = context.parsed.permission_settings_argument.strip()
     if args == "목록":
-        reply.append("설정 가능한 명령어 · " + ", ".join(sorted(command_catalog())))
+        reply.append("설정 가능한 명령어 · " + ", ".join(sorted(command_catalog()))
+                     + "\n관리자 전용(변경 불가) · " + ", ".join(sorted(fixed_command_catalog())))
         return CommandResult(claim=context.claim)
     if not args:
         reply.append("\n".join([
@@ -1080,7 +1081,7 @@ async def _command_permission_settings(context: CommandContext) -> CommandResult
             "/권한설정 개인 @사용자 내정보 기본",
             "/권한설정 역할 인증자 — 설정 조회",
             "/권한설정 개인 @사용자 — 설정 조회",
-            "/권한설정 목록 — 명령어 목록",
+            "/권한설정 목록 — 명령어 및 고정 권한 조회",
         ]))
         return CommandResult(claim=context.claim)
     if args.startswith(("역할 ", "개인 ")) and len(args.split()) == 2:

@@ -61,6 +61,15 @@ def command_catalog():
     return catalog
 
 
+def fixed_command_catalog():
+    """Commands whose administrator-only access cannot be delegated."""
+    from .command_registry import COMMAND_ALIASES, HIDDEN
+    fixed = {alias: key for alias, key in COMMAND_ALIASES.items()
+             if key in PROTECTED and key not in HIDDEN}
+    fixed["/관리자방설정"] = "admin_report_room"
+    return fixed
+
+
 def resolve_override_name(name):
     return command_catalog().get(name.strip().lstrip("/"))
 
@@ -78,6 +87,9 @@ def parse_access_edit(text):
             suffix = " " + spelling
             if subject_and_command.endswith(suffix):
                 return subject_and_command[:-len(suffix)].strip(), name, catalog[name], action
+    for name in fixed_command_catalog():
+        if subject_and_command.endswith(" " + name) or subject_and_command.endswith(" " + name.lstrip("/")):
+            raise ValueError(name + " 명령어는 관리자 전용이라 권한을 변경할 수 없어요.")
     raise ValueError("설정할 수 없는 명령어예요. /권한설정 목록을 확인해 주세요.")
 
 

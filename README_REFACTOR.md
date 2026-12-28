@@ -49,7 +49,7 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 
 ## 관리자 대시보드
 
-- `GET /` : 반응형 다크 테마 관리자 대시보드
+- `GET /` : React 기반 반응형 관리자 대시보드
 - `GET /health` : 서비스 상태 확인용 JSON 엔드포인트
 - `GET /api/dashboard/summary` : 운영 지표 API (`X-Admin-Token` 필요)
 - `POST /admin/cleanup` : 보존 기간이 지난 상세 기록 정리 (`X-Admin-Token` 필요)
@@ -337,3 +337,24 @@ Keyword rankings use distinct message counts, distinct author counts and previou
 - 이전 버전에서 놓친 전송 취소 이벤트는 소급 확인할 수 없습니다. 보존 기간이 지나면 삭제된 기록과 이미지도 정리됩니다.
 - 키워드 분석에서 전송 취소된 메시지를 제외하도록 인덱스를 다시 구축합니다. 이미 집계된 누적 채팅 수와 경험치는 유지합니다.
 - LINE은 전송 취소된 메시지를 열람하거나 사용하지 못하도록 삭제할 것을 권장합니다. 이 기능은 별도 관리자 열람을 위해 내용을 보존하므로 운영 전 이용자 고지 및 개인정보 보존 정책을 검토하세요.
+
+## React 관리자 대시보드
+
+- 화면 소스는 `dashboard-ui/src/`에 있습니다. 화면별 컴포넌트, API 요청, 데이터 조회 훅, 공통 UI를 분리했습니다.
+- 운영 현황, 사용자 관리, 일반·삭제 채팅과 이미지, 활동 분석·키워드 설정, 레벨 순위, 경고 이력, 시스템 설정을 지원합니다.
+- 관리자 토큰은 페이지 메모리에만 보관합니다. 기존 API 인증과 데이터베이스 구조를 그대로 사용합니다.
+- Docker는 Node 빌드 단계에서 프런트엔드를 빌드합니다. Python만 배포할 때는 포함된 `linebot_app/web/dist/`를 함께 배포하세요.
+
+### 화면 개발
+
+Node.js 22.12 이상에서 다음 명령을 실행하세요.
+
+```bash
+cd dashboard-ui
+npm ci
+npm run dev
+```
+
+개발 서버는 8000번 포트의 FastAPI로 API 요청을 전달합니다. 배포용 파일을 갱신하려면 `npm run build`를 실행하고 생성된 `linebot_app/web/dist/`를 포함하세요.
+
+브라우저 점검은 빌드 후 `npx playwright-core install chromium`과 `npm run test:ui`로 실행합니다. 설치된 Chromium을 쓸 경우 `CHROMIUM_PATH`에 실행 파일 경로를 지정할 수 있습니다. 점검은 모의 API를 사용합니다.

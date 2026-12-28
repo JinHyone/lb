@@ -1,0 +1,75 @@
+import { chromium } from 'playwright-core'
+import { createServer } from 'node:http'
+import { readFile } from 'node:fs/promises'
+import { resolve, extname } from 'node:path'
+import assert from 'node:assert/strict'
+
+const dist = resolve('../linebot_app/web/dist')
+const server = createServer(async (req, res) => {
+  const path = new URL(req.url, 'http://localhost').pathname
+  const file = path === '/' ? 'index.html' : path.replace(/^\/dashboard-assets\//, '')
+  if (file.includes('..')) { res.writeHead(400).end(); return }
+  try {
+    const body = await readFile(resolve(dist, file))
+    res.setHeader('Content-Type', ({ '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' })[extname(file)] || 'application/octet-stream')
+    res.end(body)
+  } catch { res.writeHead(404).end() }
+})
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+let browser
+try {
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, headless: true, args: ['--no-sandbox'] })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  const errors = []
+  page.on('pageerror', e => errors.push(e.message))
+  const data = {
+    summary: { date: '2026-12-29', messages_total: 12345, messages_today: 321, active_users_today: 42, users_total: 120, chats_total: 5, pending_mentions: 2, retention_days: 180 },
+    activity: { configured: true, days: Array.from({length: 7}, (_, i) => ({ date: '2026-12-' + (23+i), messages: 30+i*11, users: 10+i })) },
+    users: { users: [{ user_id: 'U1', display_name: '테스트', alias: '', last_seen: '2026-12-29' }], more: false },
+    user: { user: { display_name: '테스트', first_seen: '2026-12-01', last_seen: '2026-12-29' }, nicknames: [], membership: [], warnings: [] },
+    progression: { total: 100, chat_total: 100, level: 2, xp: 20, need: 100, ranks: [[1, 2]], days: {}, today: '2026-12-29' },
+    'user/edits': { alias: '', memo: '', audit: [] },
+    'user/messages': { messages: [{ id: '1', chat_id: 'group:g', is_main: true, message_type: 'text', message_text: '테스트 메시지', created_at: '2026-12-29', unsent_at: null }], next_before: null },
+    fun: { title: '키워드 분석', subtitle: '최근 7일', items: [['테스트', 3]], rising: [] },
+    'keyword-settings': { excluded: [], dictionary: [], kiwi: false },
+    levels: { levels: [{ rank: 1, name: '테스트', level: 2, total_count: 100 }] },
+    audit: { entries: [] },
+    settings: { main_room_configured: true, admin_room_configured: true, weekly_enabled: false },
+    system: { uptime_seconds: 123, requests: 10, errors: 0, average_ms: 5, jobs: {}, migrations: [] }
+  }
+  await page.route('**/api/dashboard/**', async route => {
+    const url = new URL(route.request().url())
+    const key = url.pathname.replace('/api/dashboard/', '')
+    if (route.request().headers()['x-admin-token'] !== 'secret') return route.fulfill({ status: 403, json: { detail: '인증 실패' } })
+    const body = key === 'user/messages' && url.searchParams.get('state') === 'deleted'
+      ? { messages: [{ ...data[key].messages[0], message_text: '삭제 테스트', unsent_at: '2026-12-29' }], next_before: null }
+      : data[key] || { ok: true }
+    await route.fulfill({ json: body })
+  })
+  await page.goto('http://127.0.0.1:' + server.address().port)
+  await page.getByLabel('관리자 토큰').fill('secret')
+  await page.getByRole('button', { name: '콘솔 연결' }).click()
+  await page.getByText('12,345').waitFor()
+  if (process.env.SCREENSHOT_PATH) await page.screenshot({ path: process.env.SCREENSHOT_PATH })
+  await page.getByRole('link', { name: '사용자 관리' }).click()
+  await page.getByRole('button', { name: /테스트/ }).click()
+  await page.getByRole('button', { name: '채팅 기록' }).click()
+  await page.getByText('테스트 메시지').waitFor()
+  await page.getByRole('button', { name: '삭제된 기록' }).click()
+  await page.getByText('삭제 테스트').waitFor()
+  await page.getByRole('button', { name: '정보 수정 · 경고' }).click()
+  await page.getByText('본방 경고 관리').waitFor()
+  for (const title of ['활동 분석', '레벨 순위', '관리 기록', '시스템 · 설정']) {
+    await page.getByRole('link', { name: title }).click()
+    await page.getByRole('heading', { name: title, exact: true, level: 1 }).waitFor()
+  }
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole('button', { name: '메뉴 열기' }).click()
+  await page.getByRole('link', { name: '운영 현황' }).click()
+  await page.getByText('12,345').waitFor()
+  assert.deepEqual(errors, [])
+  console.log('Dashboard browser smoke test passed')
+} finally {
+  await browser?.close()
+  await new Promise(resolve => server.close(resolve))
+}
