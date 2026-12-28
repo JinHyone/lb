@@ -43,10 +43,20 @@ try {
     settings: { main_room_configured: true, admin_room_configured: true, weekly_enabled: false },
     system: { uptime_seconds: 123, requests: 10, errors: 0, average_ms: 5, jobs: {}, migrations: [] }
   }
+  let accessAllowed=false
   await page.route('**/api/dashboard/**', async route => {
     const url = new URL(route.request().url())
     const key = url.pathname.replace('/api/dashboard/', '')
     if (route.request().headers()['x-admin-token'] !== 'secret') return route.fulfill({ status: 403, json: { detail: '인증 실패' } })
+    if (key==='ops/access' && route.request().method()==='POST') {
+      accessAllowed=route.request().postDataJSON().enabled===true
+      return route.fulfill({json:{ok:true}})
+    }
+    if (key==='ops/access' && url.searchParams.get('scope')==='user')
+      return route.fulfill({json:accessAllowed?{nickname_generate:true}:{}})
+    if (key==='ops/access-state')
+      return route.fulfill({json:{user:{user_id:'U1',display_name:'테스트',last_seen:'2026-12-29',display_name_updated_at:'2026-12-29'},
+        roles:['인증자'],admin:false,permission_manager:false,commands:{nickname_generate:{allowed:accessAllowed,source:accessAllowed?'개인 설정':'기본 제한'}}}})
     const body = key === 'user/messages' && url.searchParams.get('state') === 'deleted'
       ? { messages: [{ ...data[key].messages[0], message_text: '삭제 테스트', unsent_at: '2026-12-29' }], next_before: null }
       : data[key] || { ok: true }
@@ -65,6 +75,14 @@ try {
   await page.getByText('변경 사항을 반영했습니다.').waitFor()
   await page.getByRole('button', {name:'역할 · 권한'}).click()
   await page.getByRole('heading', {name:'명령어 권한'}).waitFor()
+  await page.getByRole('button', {name:'개인별'}).click()
+  await page.getByPlaceholder('닉네임 또는 ID, 2자 이상').fill('테스트')
+  await page.getByRole('button', {name:'테스트 · U1'}).click()
+  await page.getByText('차단 · 기본 제한').first().waitFor()
+  await page.getByRole('combobox').last().selectOption('true')
+  await page.getByRole('button', {name:'권한 저장'}).click()
+  await page.getByText('허용 · 개인 설정').first().waitFor()
+  await page.getByText('사용자의 전체 명령어 권한').click()
   await page.getByRole('button', {name:'쿨타임'}).click()
   await page.getByRole('heading', {name:'명령어별 쿨타임'}).waitFor()
   await page.getByRole('button', {name:'자동 응답'}).click()

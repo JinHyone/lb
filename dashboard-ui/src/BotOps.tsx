@@ -101,31 +101,96 @@ function Roles({c,refresh}:{c:Config;refresh:()=>void}) {
     </form>
   </Panel>
 }
-function Access({c,refresh}:{c:Config;refresh:()=>void}) {
+type AccessState = {
+  user: { user_id:string; display_name:string|null; display_name_updated_at:string|null; last_seen:string|null }
+  roles: string[]; admin:boolean; permission_manager:boolean
+  main_configured:boolean; membership:{event_type:string;occurred_at:string}|null; warning_count:number|null
+  commands: Record<string,{allowed:boolean; source:string}>
+}
+function Access({c}:{c:Config}) {
   const [scope,setScope]=useState<'role'|'user'>('role'); const [role,setRole]=useState(c.assignable_roles[0])
-  const [search,setSearch]=useState(''); const [uid,setUid]=useState(''); const [name,setName]=useState('')
+  const [search,setSearch]=useState(''); const [term,setTerm]=useState(''); const [uid,setUid]=useState('')
   const [command,setCommand]=useState(Object.keys(c.commands).find(k=>k==='닉')||Object.keys(c.commands)[0])
-  const [enabled,setEnabled]=useState('true'); const a=useAction(refresh)
-  const users=useResource<{users:User[]; more:boolean}>(scope==='user'&&search.length>=2?'users'+query({q:search}):null)
+  const [enabled,setEnabled]=useState('default'); const [revision,setRevision]=useState(0)
+  const [filter,setFilter]=useState(''); const [refreshing,setRefreshing]=useState(false)
+  const [refreshMessage,setRefreshMessage]=useState('')
+  const a=useAction(()=>setRevision(n=>n+1))
+  useEffect(()=>{
+    const timer=setTimeout(()=>setTerm(search.trim()),300)
+    return ()=>clearTimeout(timer)
+  },[search])
+  const users=useResource<{users:User[];more:boolean}>(!uid&&term.length>=2?'users'+query({q:term}):null)
   const subject=scope==='role'?role:uid
-  const rules=useResource<Record<string,boolean>>(subject?'ops/access'+query({scope,subject}):null)
+  const rules=useResource<Record<string,boolean>>(subject?'ops/access'+query({scope,subject}):null,revision)
+  const state=useResource<AccessState>(uid?'ops/access-state'+query({user_id:uid}):null,revision)
+  const current=state.data?.user.user_id===uid?state.data:null
   const key=c.commands[command]
+  const explicit=rules.data?.[key]
+  useEffect(()=>{
+    setEnabled(explicit===true?'true':explicit===false?'false':'default')
+  },[explicit,subject,key])
+  async function refreshProfile() {
+    setRefreshing(true);setRefreshMessage('')
+    try {
+      await post('ops/access-state/refresh'+query({user_id:uid}),{})
+      setRevision(n=>n+1);setRefreshMessage('LINE 프로필을 갱신했습니다.')
+    } catch(e) { setRefreshMessage((e as Error).message) }
+    finally { setRefreshing(false) }
+  }
+  const seen=new Set<string>()
+  const entries=Object.entries(c.commands).sort(([a],[b])=>a.localeCompare(b,'ko')).filter(([,k])=>{
+    if(seen.has(k)) return false
+    seen.add(k); return true
+  })
+  const selected=current?.commands[key]
   return <Panel title="명령어 권한" subtitle="개인 설정이 직급 설정보다 우선합니다. 기본은 개별 설정을 제거합니다.">
-    <form className="form-stack" onSubmit={e=>{e.preventDefault();void a.run(()=>post('ops/access',{scope,subject,command:key,enabled:enabled==='default'?null:enabled==='true'}))}}>
+    <div className="form-stack">
       <div className="segmented">{(['role','user'] as const).map(s=><button type="button" key={s} aria-pressed={scope===s} onClick={()=>setScope(s)}>{s==='role'?'직급별':'개인별'}</button>)}</div>
-      {scope==='role'?<Field label="직급"><select value={role} onChange={e=>setRole(e.target.value)}>{c.assignable_roles.map(r=><option key={r}>{r}</option>)}</select></Field>:
-        <><Field label="사용자 검색"><input value={search} onChange={e=>{setSearch(e.target.value);setUid('');setName('')}} placeholder="닉네임 또는 ID, 2자 이상"/></Field>
-        {users.loading?<Loading/>:users.error?<ErrorState message={users.error}/>:users.data?.users.map(u=><button type="button" key={u.user_id} onClick={()=>{setUid(u.user_id);setName(u.display_name||u.user_id)}}>{u.display_name||u.user_id} · {u.user_id}</button>)}
-        {uid&&<strong>선택됨 · {name}</strong>}</>}
-      <Field label="명령어"><select value={command} onChange={e=>setCommand(e.target.value)}>
-        {Object.keys(c.commands).sort().map(k=><option key={k} value={k}>/{k}</option>)}</select></Field>
-      {rules.error&&<ErrorState message={rules.error}/>}
-      <small>현재 설정 · {rules.loading?'조회 중':rules.data?.[key]===true?'허용':rules.data?.[key]===false?'차단':'기본'}</small>
-      <Field label="권한"><select value={enabled} onChange={e=>setEnabled(e.target.value)}><option value="true">허용</option><option value="false">차단</option><option value="default">기본</option></select></Field>
-      <button className="primary" disabled={!subject||a.busy}>권한 저장</button><Notice text={a.status}/>
-    </form><p className="muted">권한설정은 방장·부방장·관리자 전용입니다.</p>
+      {scope==='role'&&<Field label="직급"><select value={role} onChange={e=>setRole(e.target.value)}>{c.assignable_roles.map(r=><option key={r}>{r}</option>)}</select></Field>}
+      <Field label={scope==='role'?'사용자 권한 미리 보기':'사용자 검색'}><input value={search} onChange={e=>{
+        setSearch(e.target.value);setUid('');setRefreshMessage('')
+      }} placeholder="닉네임 또는 ID, 2자 이상"/></Field>
+      {!uid&&(users.loading?<Loading/>:users.error?<ErrorState message={users.error}/>:users.data?.users.map(u=>
+        <button type="button" key={u.user_id} onClick={()=>{setUid(u.user_id);setSearch(u.display_name||u.user_id);setRefreshMessage('')}}>
+          {u.alias||u.display_name||'이름 미확인'} · {u.user_id}</button>))}
+      {uid&&state.loading&&<Loading/>}
+      {uid&&state.error&&<ErrorState message={state.error}/>}
+      {current&&<div className="ops-item form-stack">
+        <div className="toolbar spread"><strong>{current.user.display_name||'닉네임 미확인'}</strong>
+          <button disabled={refreshing} onClick={()=>void refreshProfile()}>{refreshing?'확인 중':'LINE 프로필 갱신'}</button></div>
+        <small className="break">{current.user.user_id}</small>
+        <div className="chips">{current.roles.length?current.roles.map(r=><span className="chip" key={r}>{r}</span>):<span className="chip">감지된 직급 없음</span>}
+          {current.admin&&<span className="chip">관리자 권한</span>}
+          {current.permission_manager&&<span className="chip">권한 관리 가능</span>}</div>
+        <small>닉네임 확인 · {dateTime(current.user.display_name_updated_at)} · 최근 활동 · {dateTime(current.user.last_seen)}</small>
+        <div className="rows">
+          <div><span>본방 입퇴장 기록</span><strong>{!current.main_configured?'본방 미설정':current.membership?
+            (current.membership.event_type==='joined'?'입장':'퇴장')+' · '+dateTime(current.membership.occurred_at):'기록 없음'}</strong></div>
+          <div><span>본방 유효 경고</span><strong>{current.warning_count===null?'확인 불가':current.warning_count+'회'}</strong></div>
+        </div>
+        <Notice text={refreshMessage}/>
+      </div>}
+      <form className="form-stack block" onSubmit={e=>{e.preventDefault();void a.run(()=>post('ops/access',{scope,subject,command:key,enabled:enabled==='default'?null:enabled==='true'}))}}>
+        <Field label="명령어"><select value={command} onChange={e=>setCommand(e.target.value)}>
+          {Object.keys(c.commands).sort().map(k=><option key={k} value={k}>/{k}</option>)}</select></Field>
+        {current&&<div className="rows"><div><span>사용자 현재 권한</span><strong className={selected?.allowed?'access-yes':'access-no'}>
+          {selected?(selected.allowed?'허용':'차단')+' · '+selected.source:'확인 불가'}</strong></div></div>}
+        {rules.error?<ErrorState message={rules.error}/>:<small>선택한 {scope==='role'?'직급':'개인'} 설정 · {rules.loading?'조회 중':explicit===true?'허용':explicit===false?'차단':'기본'}</small>}
+        <Field label="변경할 권한"><select value={enabled} onChange={e=>setEnabled(e.target.value)}>
+          <option value="true">허용</option><option value="false">차단</option><option value="default">기본</option></select></Field>
+        <button className="primary" disabled={!subject||rules.loading||!!rules.error||a.busy}>권한 저장</button><Notice text={a.status}/>
+      </form>
+      {current&&<details className="disclosure"><summary>사용자의 전체 명령어 권한</summary>
+        <input aria-label="권한 목록 검색" placeholder="명령어 검색" value={filter} onChange={e=>setFilter(e.target.value)}/>
+        <div className="access-list">{entries.filter(([label])=>label.includes(filter)).map(([label,k])=><div key={k}>
+          <span>/{label}</span><strong className={current.commands[k]?.allowed?'access-yes':'access-no'}>
+            {current.commands[k]?.allowed?'허용':'차단'} · {current.commands[k]?.source||'확인 불가'}</strong>
+        </div>)}</div>
+      </details>}
+    </div><p className="muted">권한설정은 방장·부방장·관리자 전용입니다.</p>
   </Panel>
 }
+
 function Cooldowns({c,refresh}:{c:Config;refresh:()=>void}) {
   const [command,setCommand]=useState(Object.keys(c.cooldowns)[0]); const [minutes,setMinutes]=useState(c.cooldowns[command]/60)
   const a=useAction(refresh)
@@ -309,7 +374,7 @@ export function BotOpsPage({revision}:{revision:number}) {
       <div className="ops-content" key={local+'-'+section}>
         {section==='rooms'&&<Rooms c={config.data} refresh={refresh}/>}
         {section==='activity'&&<ActivitySettings c={config.data} refresh={refresh}/>}
-        {section==='roles'&&<><Roles c={config.data} refresh={refresh}/><Access c={config.data} refresh={refresh}/></>}
+        {section==='roles'&&<><Roles c={config.data} refresh={refresh}/><Access c={config.data}/></>}
         {section==='cooldowns'&&<Cooldowns c={config.data} refresh={refresh}/>}
         {section==='replies'&&<Replies c={config.data}/>}
         {section==='reports'&&<Reports c={config.data}/>}

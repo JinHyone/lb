@@ -441,3 +441,69 @@ async def export(request: Request):
     except BaseException:
         Path(path).unlink(missing_ok=True)
         raise
+
+
+@router.get("/access-state")
+async def access_state(request: Request, user_id: str):
+    authorize(request)
+    if not user_id or len(user_id) > 128:
+        raise HTTPException(422, "사용자를 확인하세요.")
+    from .permissions import identity_for, parse_role_permissions, command_statuses
+    async with db_connect() as db:
+        user = await db.conn.fetchrow(
+            "SELECT user_id,display_name,display_name_updated_at,last_seen FROM users WHERE user_id=$1", user_id)
+        if not user:
+            raise HTTPException(404, "사용자를 찾을 수 없습니다.")
+        emojis = await load_role_emojis(db)
+        legacy = parse_role_permissions(await reports.meta(db, "role_permissions"))
+        identity = identity_for(user_id, user["display_name"], emojis, legacy, settings.admin_user_ids)
+        rows = await db.conn.fetch("""SELECT scope,subject,command,enabled FROM command_access_rules
+            WHERE (scope='role' AND subject=ANY($1::text[])) OR (scope='user' AND subject=$2)""",
+            identity["roles"], user_id)
+        main = await reports.meta(db, "main_stats_room")
+        membership = warning_count = None
+        if main:
+            membership = await db.conn.fetchrow("""SELECT event_type,occurred_at FROM membership_events
+                WHERE chat_id=$1 AND user_id=$2 ORDER BY occurred_at DESC,id DESC LIMIT 1""", main, user_id)
+            warning_count = await db.conn.fetchval("""SELECT COUNT(*) FROM moderation_warnings
+                WHERE chat_id=$1 AND target_id=$2 AND active=TRUE""", main, user_id)
+        return jsonable_encoder({
+            "membership": dict(membership) if membership else None, "main_configured": bool(main),
+            "warning_count": warning_count,
+            "user": dict(user), "roles": identity["roles"], "admin": identity["admin"],
+            "permission_manager": identity["permission_manager"],
+            "commands": command_statuses(identity, rows, user_id)
+        })
+
+
+@router.post("/access-state/refresh")
+async def refresh_access_state(request: Request, user_id: str):
+    authorize(request)
+    if not user_id or len(user_id) > 128:
+        raise HTTPException(422, "사용자를 확인하세요.")
+    from .line_client import retry_read
+    from .line_utils import field
+    async with db_connect() as db:
+        if not await db.conn.fetchval("SELECT 1 FROM users WHERE user_id=$1", user_id):
+            raise HTTPException(404, "사용자를 찾을 수 없습니다.")
+        room = await db.conn.fetchval("""SELECT chat_id FROM (
+            SELECT chat_id,created_at AS at FROM messages WHERE user_id=$1
+            UNION ALL SELECT chat_id,occurred_at FROM membership_events WHERE user_id=$1
+            ) r WHERE chat_id LIKE 'group:%' OR chat_id LIKE 'room:%'
+            ORDER BY at DESC LIMIT 1""", user_id)
+    api = request.app.state.line_api
+    try:
+        if room:
+            kind, _, raw = room.partition(":")
+            method = api.get_group_member_profile if kind == "group" else api.get_room_member_profile
+            profile = await retry_read(lambda: method(raw, user_id))
+        else:
+            profile = await retry_read(lambda: api.get_profile(user_id))
+        name = field(profile, "display_name", "displayName")
+        if not name:
+            raise ValueError("프로필 이름 없음")
+    except Exception as exc:
+        raise HTTPException(503, "LINE 프로필을 확인하지 못했습니다. 저장된 상태를 유지합니다.") from exc
+    async with db_connect() as db:
+        await reports.save_name(db, user_id, name)
+    return {"ok": True}

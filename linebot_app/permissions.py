@@ -162,3 +162,53 @@ async def list_access(scope, subject):
             "SELECT command,enabled FROM command_access_rules WHERE scope=? AND subject=? ORDER BY command",
             (scope, subject),
         )).fetchall()
+
+
+def identity_for(user_id, display_name, role_emojis, role_permissions, admin_ids):
+    """Resolve the same nickname-based identity used by webhook authorization."""
+    roles = [role for role, emoji in role_emojis.items() if emoji and emoji in (display_name or "")]
+    admin = bool(user_id and user_id in admin_ids) or "방장" in roles or "관리자" in roles
+    return {
+        "roles": roles,
+        "admin": admin,
+        "permission_manager": admin or "부방장" in roles,
+        "granted": sorted({key for role in roles for key in role_permissions.get(role, [])}),
+    }
+
+
+def parse_role_permissions(raw):
+    try:
+        data = json.loads(raw or "{}")
+    except (ValueError, TypeError):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(v, list)} if isinstance(data, dict) else {}
+
+
+def command_statuses(identity, rows, user_id):
+    """Evaluate the registry's actual access policy for each dashboard command."""
+    from .command_registry import allowed
+    rules = effective_rules(rows, identity["roles"], user_id)
+    options = dict(admin=identity["admin"], granted=identity["granted"], access=rules,
+                   permission_manager=identity["permission_manager"])
+    result = {}
+    for label, key in command_catalog().items():
+        if key in result:
+            continue
+        route = "personal" if key.startswith("personal:") else key
+        text = "/" + label
+        specific = access_key(route, text)
+        permitted = allowed(route, text=text, **options)
+        rule_key = specific if specific in rules else route if route in rules else None
+        if identity["admin"]:
+            source = "관리자 권한"
+        elif rule_key:
+            if any(r["scope"] == "user" and r["subject"] == user_id and r["command"] == rule_key for r in rows):
+                source = "개인 설정"
+            else:
+                source = "직급 설정"
+        elif route in identity["granted"]:
+            source = "직급 기본 권한"
+        else:
+            source = "기본 권한" if permitted else "기본 제한"
+        result[key] = {"allowed": permitted, "source": source}
+    return result

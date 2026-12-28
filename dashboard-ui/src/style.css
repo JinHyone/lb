@@ -224,3 +224,7 @@ th, td { padding: 12px 10px; border-bottom: 1px solid #e8eeeb; vertical-align: t
 .ops-bars i { display: block; height: 9px; background: var(--accent); border-radius: 8px }
 @media(max-width:650px) { .ops-grid { grid-template-columns: 1fr } }
 .reply-preview { max-width: min(100%, 240px); max-height: 180px; border-radius: 9px; object-fit: contain }
+.access-yes { color: #087466 }
+.access-no { color: #a34842 }
+.access-list { max-height: 340px; overflow-y: auto; margin-top: 12px }
+.access-list > div { display: flex; justify-content: space-between; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 13px }

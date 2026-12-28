@@ -278,35 +278,21 @@ async def handle_message(request: Request, event, api):
     from linebot_app.permissions import load_role_emojis
     async with db_connect() as db:
         role_emojis = await load_role_emojis(db)
-    matched_roles = [
-        role for role, emoji in role_emojis.items()
-        if emoji and emoji in (sender_display_name or "")
-    ]
-    # 기존 ADMIN_USER_IDS 권한은 유지하고, 이름 이모티콘으로 방장/관리자를 추가 판별한다.
-
+    from linebot_app.permissions import identity_for, parse_role_permissions, load_access
     parsed = parse_command(stripped)
     command = parsed.name
-
-    # 방장/관리자는 상위 운영자이며, 부방장 및 일반 역할의 명령 권한은
-    # bot_metadata의 role_permissions JSON 설정으로 개별 제어한다.
-    owner_role = "방장" in matched_roles
-    manager_role = "관리자" in matched_roles
-    elevated_admin = bool(user_id and user_id in ADMIN_USER_IDS) or owner_role or manager_role
-    permission_manager = elevated_admin or "부방장" in matched_roles
-    role_permissions = {}
     async with db_connect() as db:
         permission_row = await (await db.execute(
             "SELECT value FROM bot_metadata WHERE key=?", ("role_permissions",)
         )).fetchone()
-    if permission_row and permission_row[0]:
-        try:
-            role_permissions = json.loads(permission_row[0])
-            if not isinstance(role_permissions, dict):
-                role_permissions = {}
-        except (TypeError, ValueError):
-            role_permissions = {}
-    command_permissions = sorted({key for role in matched_roles for key in role_permissions.get(role, [])})
-    from linebot_app.permissions import load_access
+    role_permissions = parse_role_permissions(permission_row[0] if permission_row else None)
+    identity = identity_for(user_id, sender_display_name, role_emojis, role_permissions, ADMIN_USER_IDS)
+    matched_roles = identity["roles"]
+    owner_role = "방장" in matched_roles
+    manager_role = "관리자" in matched_roles
+    elevated_admin = identity["admin"]
+    permission_manager = identity["permission_manager"]
+    command_permissions = identity["granted"]
     async with db_connect() as db:
         access_rules = await load_access(db, matched_roles, user_id)
 

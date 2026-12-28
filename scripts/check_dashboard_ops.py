@@ -21,6 +21,7 @@ async def main():
         app=FastAPI(); app.include_router(router)
         class Line:
             async def get_group_members_ids(self, raw): return SimpleNamespace(member_ids=['U1'],next=None)
+            async def get_group_member_profile(self, raw, uid): return SimpleNamespace(display_name='⭐ 새 이름')
         app.state.line_api=Line()
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://test',headers={'X-Admin-Token':'test'}) as client:
             async def get(path):
@@ -38,6 +39,17 @@ async def main():
             await post('welcome',dict(room='group:G',enabled=True,message='{이름} 환영'))
             await post('activity',dict(male_min=90,female_min=70,male_emojis=['🎢'],female_emojis=['👩']))
             await post('role',dict(role='남자노미클',emoji='🎢'))
+            await post('role',dict(role='인증자',emoji='🌱'))
+            async with database.db_connect() as db:
+                await db.execute("UPDATE users SET display_name=? WHERE user_id=?", ('🌱 테스트','U1'))
+            initial=await get('access-state?user_id=U1')
+            assert initial['roles']==['인증자'] and not initial['commands']['warnings']['allowed']
+            await post('access',dict(scope='role',subject='인증자',command='warnings',enabled=True))
+            assert (await get('access-state?user_id=U1'))['commands']['warnings']==dict(allowed=True,source='직급 설정')
+            await post('access',dict(scope='user',subject='U1',command='warnings',enabled=False))
+            assert (await get('access-state?user_id=U1'))['commands']['warnings']==dict(allowed=False,source='개인 설정')
+            await post('access-state/refresh?user_id=U1',{})
+            assert (await get('access-state?user_id=U1'))['user']['display_name']=='⭐ 새 이름'
             c=await get('config'); assert c['weekly'] and c['activity']['male_min']==90
             await post('access',dict(scope='user',subject='U1',command=c['commands']['닉'],enabled=True))
             assert (await get('access?scope=user&subject=U1'))[c['commands']['닉']] is True
