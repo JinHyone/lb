@@ -366,6 +366,19 @@ async def initialize_database() -> dict[str, str]:
                     from .console import MIGRATION
                     await conn.execute(MIGRATION)
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(12)")
+                if not await conn.fetchval("SELECT 1 FROM schema_migrations WHERE version=13"):
+                    await conn.execute("""INSERT INTO message_media(message_id)
+                        SELECT id FROM messages WHERE message_type='video'
+                        AND line_message_id IS NOT NULL AND line_message_id<>''
+                        AND created_at::timestamptz > now() - interval '1 day'
+                        ON CONFLICT DO NOTHING""")
+                    await conn.execute("INSERT INTO schema_migrations(version) VALUES(13)")
+                if not await conn.fetchval("SELECT 1 FROM schema_migrations WHERE version=14"):
+                    await conn.execute("""CREATE TABLE IF NOT EXISTS line_account_checks (
+                        user_id TEXT PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
+                        status TEXT NOT NULL CHECK(status IN ('available','unavailable','unknown')),
+                        checked_at TIMESTAMPTZ NOT NULL DEFAULT now())""")
+                    await conn.execute("INSERT INTO schema_migrations(version) VALUES(14)")
             activity_settings = await conn.fetch(
             "SELECT key, value FROM bot_metadata WHERE key LIKE 'activity_%' OR key LIKE 'role_emoji_%'"
             )

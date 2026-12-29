@@ -7,7 +7,15 @@ from .database import db_connect
 
 log = logging.getLogger(__name__)
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
+MAX_VIDEO_BYTES = 50 * 1024 * 1024
 MAX_ATTEMPTS = 5
+
+
+def video_content_type(data: bytes) -> str | None:
+    # LINE video content is MP4. Reject other formats and oversized files.
+    if 12 <= len(data) <= MAX_VIDEO_BYTES and data[4:8] == b"ftyp":
+        return "video/mp4"
+    return None
 
 
 def image_content_type(data: bytes) -> str | None:
@@ -32,10 +40,10 @@ async def claim_image():
                 OR (status='processing' AND lease_until<=now()))
             ORDER BY next_attempt,message_id FOR UPDATE SKIP LOCKED LIMIT 1
         ) UPDATE message_media mm SET status='processing',attempts=mm.attempts+1,
-            claim_token=$2,lease_until=now()+interval '60 seconds'
+            claim_token=$2,lease_until=now()+interval '120 seconds'
           FROM candidate c, messages m
           WHERE mm.message_id=c.message_id AND m.id=mm.message_id
-          RETURNING mm.message_id,mm.attempts,m.line_message_id""", MAX_ATTEMPTS, token)
+          RETURNING mm.message_id,mm.attempts,m.line_message_id,m.message_type""", MAX_ATTEMPTS, token)
     return (row, token) if row else None
 
 
@@ -44,15 +52,15 @@ async def process_image(blob_api, row, token):
     mime = None
     permanent = False
     try:
-        data = bytes(await asyncio.wait_for(blob_api.get_message_content(row["line_message_id"]), 20))
-        mime = image_content_type(data)
-        permanent = mime is None
+        data = bytes(await asyncio.wait_for(blob_api.get_message_content(row["line_message_id"]), 90 if row.get("message_type") == "video" else 20))
+        mime = video_content_type(data) if row.get("message_type") == "video" else image_content_type(data)
+        permanent = mime is None and bool(data)
     except asyncio.CancelledError:
         raise
     except Exception as exc:
         status = getattr(exc, "status", None)
         permanent = status in (400, 403, 404, 410)
-        log.warning("채팅 이미지 다운로드 실패 (HTTP 상태: %s)", status)
+        log.warning("채팅 미디어 다운로드 실패 (HTTP 상태: %s)", status)
     async with db_connect() as db:
         if mime:
             await db.conn.execute("""UPDATE message_media SET status='ready',content_type=$3,data=$4,

@@ -56,6 +56,7 @@ async def user_messages(request: Request, user_id: str = Query(min_length=1, max
     return {'messages': [dict(r, id=str(r['id']), is_main=r['chat_id'] == room) for r in result[:30]],
             'next_before': str(result[29]['id']) if len(result) > 30 else None}
 
+@router.get('/message-media/{message_id}')
 @router.get('/message-image/{message_id}')
 async def message_image(request: Request, message_id: int):
     authorize(request)
@@ -64,7 +65,7 @@ async def message_image(request: Request, message_id: int):
     async with db_connect() as db:
         row = await db.conn.fetchrow("""SELECT content_type,data FROM message_media
             WHERE message_id=$1 AND status='ready'""", message_id)
-    if not row or row['content_type'] not in ('image/jpeg', 'image/png') or row['data'] is None:
+    if not row or row['content_type'] not in ('image/jpeg', 'image/png', 'video/mp4') or row['data'] is None:
         raise HTTPException(404, '이미지 없음')
     return Response(content=bytes(row['data']), media_type=row['content_type'],
                     headers={'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff'})
@@ -213,3 +214,22 @@ async def save_keyword_settings(request: Request):
     async with db_connect() as db:
         await db.conn.execute("INSERT INTO bot_metadata(key,value) VALUES('keyword_analysis_settings',$1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",json.dumps(config,ensure_ascii=False))
     return config
+
+@router.get('/user/account-status')
+async def account_status(request: Request, user_id: str):
+    authorize(request)
+    async with db_connect() as db:
+        row=await db.conn.fetchrow("""SELECT c.status,c.checked_at FROM users u
+            LEFT JOIN line_account_checks c USING(user_id) WHERE u.user_id=$1""",user_id)
+    if not row: raise HTTPException(404,'사용자 없음')
+    return dict(row)
+
+
+@router.post('/user/account-status/check')
+async def check_user_account(request: Request, user_id: str):
+    authorize(request)
+    async with db_connect() as db:
+        if not await db.conn.fetchval("SELECT 1 FROM users WHERE user_id=$1",user_id):
+            raise HTTPException(404,'사용자 없음')
+    from .account_status import check_account
+    return {"status":await check_account(request.app.state.line_api,user_id)}

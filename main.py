@@ -55,6 +55,8 @@ async def lifespan(app: FastAPI):
         stack.push_async_callback(stop_task, weekly_task)
         from linebot_app.keyword_index import index_loop
         stack.push_async_callback(stop_task, asyncio.create_task(index_loop()))
+        from linebot_app.account_status import account_check_loop
+        stack.push_async_callback(stop_task, asyncio.create_task(account_check_loop(app.state.line_api)))
         from linebot_app.chat_media import image_storage_loop
         stack.push_async_callback(stop_task, asyncio.create_task(image_storage_loop(app.state.line_blob_api)))
         yield

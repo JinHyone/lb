@@ -45,6 +45,22 @@ export function UsersPage({ revision }: { revision: number }) {
     </div>}
   </>
 }
+function AccountStatus({uid}:{uid:string}) {
+  const [rev,setRev]=useState(0),[busy,setBusy]=useState(false),[error,setError]=useState('')
+  const r=useResource<{status:string|null;checked_at:string|null}>('user/account-status'+query({user_id:uid}),rev)
+  async function check(){
+    setBusy(true);setError('')
+    try { await post('user/account-status/check'+query({user_id:uid}),{});setRev(n=>n+1) }
+    catch(e){setError((e as Error).message)} finally{setBusy(false)}
+  }
+  const labels:Record<string,string>={available:'프로필 확인 가능',unavailable:'프로필 조회 불가',unknown:'확인 불확실'}
+  return <div className="block form-stack"><div className="toolbar spread">
+    <strong>LINE 계정 상태 · {r.data?.status?labels[r.data.status]:'미확인'}</strong>
+    <button disabled={busy} onClick={()=>void check()}>{busy?'확인 중':'상태 확인'}</button></div>
+    <small>최근 확인 · {dateTime(r.data?.checked_at)}. 조회 불가만으로 LINE 탈퇴를 확정할 수 없습니다.</small>
+    {(error||r.error)&&<p className="error">{error||r.error}</p>}
+  </div>
+}
 function UserPanel({ user }: { user: User }) {
   const uid = user.user_id
   const q = query({ user_id: uid })
@@ -83,6 +99,7 @@ function UserPanel({ user }: { user: User }) {
       {progress.data&&<Calendar p={progress.data}/>}
       <details className="disclosure"><summary>사용자 활동 기록</summary><Timeline uid={uid}/></details>
       <HistoryList title="닉네임 변경" items={detail.data.nicknames.map(n => n.old_name + ' → ' + n.new_name + ' · ' + dateTime(n.changed_at))}/>
+      <AccountStatus uid={uid}/>
       <HistoryList title="입퇴장 기록" items={detail.data.membership.map(n => (n.chat_name || '대화방') + ' · ' + (n.event_type === 'joined' ? '입장' : '퇴장') + ' · ' + dateTime(n.occurred_at))}/>
       <HistoryList title="경고 기록" items={detail.data.warnings.map(n => (n.active ? '유효' : '취소') + ' · ' + dateTime(n.created_at) + ' · ' + (n.reason || '사유 미기록'))}/>
     </>}

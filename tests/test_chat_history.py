@@ -67,3 +67,18 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
             row['attempts'] = chat_media.MAX_ATTEMPTS
             await chat_media.process_image(blob, row, 'token')
             self.assertEqual(conn.execute.await_args.args[3], 'failed')
+
+class VideoTests(unittest.IsolatedAsyncioTestCase):
+    def test_mp4_validation(self):
+        self.assertEqual(chat_media.video_content_type(b'\x00\x00\x00\x18ftypmp42xxxx'), 'video/mp4')
+        self.assertIsNone(chat_media.video_content_type(b'<html>error</html>'))
+
+    async def test_video_save(self):
+        conn = SimpleNamespace(execute=AsyncMock())
+        @asynccontextmanager
+        async def db():
+            yield SimpleNamespace(conn=conn)
+        blob = SimpleNamespace(get_message_content=AsyncMock(return_value=b'\x00\x00\x00\x18ftypmp42xxxx'))
+        with patch.object(chat_media, 'db_connect', db):
+            await chat_media.process_image(blob, dict(message_id=2, line_message_id='v', attempts=1, message_type='video'), 'token')
+        self.assertEqual(conn.execute.await_args.args[3], 'video/mp4')

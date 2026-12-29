@@ -6,7 +6,7 @@ import { Empty, ErrorState, Loading } from './ui'
 
 interface Page { messages: Message[]; next_before: string | null }
 
-function StoredImage({ id }: { id: string }) {
+function StoredMedia({ id, video = false }: { id: string; video?: boolean }) {
   const [url, setUrl] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -16,7 +16,7 @@ function StoredImage({ id }: { id: string }) {
     const controller = new AbortController()
     let objectUrl = ''
     setBusy(true); setError('')
-    request<Blob>('/api/dashboard/message-image/' + encodeURIComponent(id), { signal: controller.signal })
+    request<Blob>('/api/dashboard/message-media/' + encodeURIComponent(id), { signal: controller.signal })
       .then(blob => {
         if (controller.signal.aborted) return
         objectUrl = URL.createObjectURL(blob); setUrl(objectUrl)
@@ -24,9 +24,10 @@ function StoredImage({ id }: { id: string }) {
       .finally(() => { if (!controller.signal.aborted) setBusy(false) })
     return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl) }
   }, [id, attempt])
+  if (url && video) return <video className="message-image" controls playsInline preload="metadata" src={url}/>
   if (url) return <img className="message-image" src={url} alt="사용자가 보낸 이미지"/>
   return <div><button disabled={busy} onClick={() => setAttempt(n => n + 1)}>
-    <ImageIcon size={15}/> {busy ? '불러오는 중' : '이미지 보기'}</button>{error && <p className="error">{error}</p>}</div>
+    <ImageIcon size={15}/> {busy ? '불러오는 중' : video ? '동영상 재생' : '이미지 보기'}</button>{error && <p className="error">{error}</p>}</div>
 }
 const types: Record<string, string> = { video: '동영상', audio: '음성', sticker: '스티커', location: '위치', file: '파일' }
 function MessageItem({ message: m }: { message: Message }) {
@@ -34,8 +35,8 @@ function MessageItem({ message: m }: { message: Message }) {
     <div className="message-meta"><span className="chip">{m.is_main ? '본방' : m.chat_id}</span><time>{dateTime(m.created_at)}</time></div>
     {m.unsent_at && <div className="deleted-label">삭제 · {dateTime(m.unsent_at)}</div>}
     {m.message_type === 'text' ? <p className="message-text">{m.message_text}</p>
-      : m.message_type === 'image' ? m.media_status === 'ready' ? <StoredImage id={m.id}/>
-        : <p className="muted">{['pending', 'processing'].includes(m.media_status || '') ? '이미지 저장 중' : '이미지 저장 불가'}</p>
+      : (m.message_type === 'image' || m.message_type === 'video') ? m.media_status === 'ready' ? <StoredMedia id={m.id} video={m.message_type === 'video'}/>
+        : <p className="muted">{['pending', 'processing'].includes(m.media_status || '') ? (m.message_type === 'video' ? '동영상 저장 중' : '이미지 저장 중') : (m.message_type === 'video' ? '동영상 저장 불가' : '이미지 저장 불가')}</p>
       : <p className="muted">[{types[m.message_type] || m.message_type}]</p>}
   </article>
 }
