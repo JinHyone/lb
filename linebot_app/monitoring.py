@@ -21,6 +21,7 @@ def record_request(status, seconds):
 
 
 def record_job(name, ok):
+    if not ok: add_error("백그라운드",name)
     jobs[name] = {'ok': bool(ok), 'at': datetime.now(timezone.utc).isoformat()}
 
 
@@ -69,3 +70,19 @@ async def send_server_alert(api):
         room = await meta(db, 'admin_report_room')
     if room and ':' in room:
         await api.push_message(PushMessageRequest(to=room.split(':',1)[1], messages=[TextMessage(text='서버 오류가 발생했어요. 관리자 대시보드와 서버 로그를 확인해 주세요.')]))
+
+from collections import deque
+logs=deque(maxlen=300)
+webhook={'count':0,'errors':0,'ms':0.0}
+
+def add_error(area,kind):
+    logs.appendleft(dict(at=datetime.now(timezone.utc).isoformat(),area=area,kind=kind))
+
+def observe(path,status,seconds,error):
+    callback=path=='/callback'
+    if callback:
+        webhook['count']+=1
+        webhook['errors']+=int(status>=400)
+        webhook['ms']+=(1000*seconds-webhook['ms'])/webhook['count']
+    if status>=500 or (callback and status>=400):
+        add_error('웹훅' if callback else '관리 화면' if path.startswith('/api/dashboard/') else '서버',error or str(status))

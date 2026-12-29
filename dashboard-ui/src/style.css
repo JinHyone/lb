@@ -228,3 +228,43 @@ th, td { padding: 12px 10px; border-bottom: 1px solid #e8eeeb; vertical-align: t
 .access-no { color: #a34842 }
 .access-list { max-height: 340px; overflow-y: auto; margin-top: 12px }
 .access-list > div { display: flex; justify-content: space-between; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 13px }
+:root{--sidebar:#122838;--radius:14px;--line:#dce5e9;--accent:#006f65;--shadow:0 2px 4px #16324806;background:#f4f7f9}
+.sidebar{overflow-y:auto;background:linear-gradient(160deg,#112636,#163440)}
+.sidebar nav a{border-radius:10px;padding:13px 14px}
+.content,.ops-content{grid-template-columns:minmax(0,1fr)}
+.content{max-width:1420px;gap:18px}
+.topbar{gap:12px}
+.quick{margin-left:auto}
+.quick button{color:#43606b;background:#f6f9fb}
+.palette{border:none;padding:20px;border-radius:18px;width:min(94vw,550px);max-height:70vh;color:var(--ink);box-shadow:0 20px 90px #10223144}
+.palette::backdrop{background:#0b243477;backdrop-filter:blur(3px)}
+.palette input{flex:1}
+.palette>button{display:flex;width:100%;justify-content:space-between;margin-top:6px;border:none}
+.filters{display:grid;grid-template-columns:2fr repeat(4,minmax(80px,1fr)) auto;align-items:end;gap:12px}
+.filters .check{padding:12px 0}
+.panel a{font-weight:650;color:var(--accent-dark);text-decoration:none;overflow-wrap:anywhere}
+.panel a:hover{text-decoration:underline}
+.sub{display:block;font-size:12px;margin-top:5px}
+.change{display:grid;grid-template-columns:minmax(150px,1fr) 2fr auto;align-items:center;gap:16px;border-bottom:1px solid var(--line);padding:15px 0;overflow-wrap:anywhere;font-size:14px}
+.change>span{white-space:pre-wrap;max-height:115px;overflow:auto}
+fieldset{border:0;min-width:0;padding:0}
+.calendar,.heat{display:grid;gap:4px;font-size:12px;text-align:center;grid-template-columns:repeat(7,minmax(0,1fr));margin:16px 0}
+.calendar div{border-radius:8px;padding:9px 0;overflow-wrap:anywhere}
+.calendar b{display:block;margin-top:5px}
+.heat{grid-template-columns:24px repeat(24,minmax(28px,1fr));min-width:820px;font-size:11px}
+.heat span,.heat small{padding:9px 0;border-radius:5px;overflow-wrap:anywhere}
+.scrollrows{max-height:330px;overflow:auto}
+.barline{display:flex;align-items:center;gap:12px;margin-top:10px;font-size:13px}
+.barline meter{flex:1}
+.panel input,.panel select,.panel textarea{max-width:100%}
+.panel details>input{margin:12px 0}
+.panel .rows>div{gap:10px;overflow-wrap:anywhere}
+tbody tr:hover{background:#f3faf8}
+@media(max-width:1100px){.filters{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:720px){.filters{grid-template-columns:repeat(2,minmax(0,1fr))}.quick span,.topbar .session-pill,.breadcrumb>span{display:none}.change{grid-template-columns:1fr;gap:8px}.toolbar{flex-wrap:wrap}.panel-heading{flex-wrap:wrap}.sidebar nav a{padding:10px}.calendar{gap:2px}.calendar div{font-size:10px}}
+.shortcuts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.shortcuts a{display:flex;gap:9px;align-items:center;background:#e4f2ef;border:1px solid #cee5df;color:#17584f;padding:14px;border-radius:12px;text-decoration:none;font-size:14px;font-weight:650}
+.shortcuts a:hover{background:#d0eae4}
+.shortcuts a svg:last-child{margin-left:auto}
+@media(max-width:1080px){.shortcuts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:580px){.shortcuts a{font-size:12px;padding:10px}.shortcuts a svg:last-child{display:none}}

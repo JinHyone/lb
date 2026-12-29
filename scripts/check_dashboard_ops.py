@@ -18,7 +18,8 @@ async def main():
         async with database.db_connect() as db:
             await db.execute("INSERT INTO users(user_id,first_seen,last_seen,display_name) VALUES(?,?,?,?)",('U1','2026-12-01','2026-12-01','테스트'))
             await db.execute("INSERT INTO membership_events(chat_id,user_id,event_type,occurred_at,chat_name) VALUES(?,?,?,?,?)",('group:G','U1','joined','2026-12-01T00:00:00+00:00','테스트방'))
-        app=FastAPI(); app.include_router(router)
+        from linebot_app.console import router as console
+        app=FastAPI(); app.include_router(console); app.include_router(router)
         class Line:
             async def get_group_members_ids(self, raw): return SimpleNamespace(member_ids=['U1'],next=None)
             async def get_group_member_profile(self, raw, uid): return SimpleNamespace(display_name='⭐ 새 이름')
@@ -66,6 +67,27 @@ async def main():
                 result=await get('report?kind='+kind); assert result['kind']==kind
             assert len(await get('audit'))>=8
             r=await client.post('/api/dashboard/ops/export'); assert r.status_code==200 and 'users' in json.loads(r.content)['tables']
+            base='/api/dashboard/console/'
+            async def call(path,data=None,status=200):
+                r=await client.request('POST' if data is not None else 'GET',base+path,json=data)
+                assert r.status_code==status,(path,r.text)
+                return r.json()
+            for path in ['people','timeline','insights','health?deep=true','backups']:
+                res=await call(path)
+                if path.startswith('health'): assert res['latency'] is not None,res
+            sim=await call('simulate?uid=U1&scope=user&subject=U1&key=warnings&value=true')
+            assert sim['allowed'] and sim['source']=='개인 설정'
+            saved=await call('backups?label=test',{})
+            for action,value in [('memo','note'),('important','표시'),('access','차단')]:
+                data=dict(ids=['U1'],action=action,value=value,command='nickname_generate')
+                preview=await call('batch',data)
+                await call('batch',dict(data,preview=False,expected=preview))
+                await call('batch',dict(data,preview=False,expected=preview),409)
+            for kind in ['정보 수정','권한']:
+                row=(await call('timeline?kind='+kind))[0]
+                await call('undo/'+row['undo'],{})
+            await call('backups?label=test&restore='+str(saved['id']),{})
+            assert len(await get('replies'))==1
             print('PostgreSQL dashboard integration passed')
     finally: await database.close_pool()
 

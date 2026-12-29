@@ -110,7 +110,7 @@ type AccessState = {
 function Access({c}:{c:Config}) {
   const [scope,setScope]=useState<'role'|'user'>('role'); const [role,setRole]=useState(c.assignable_roles[0])
   const [search,setSearch]=useState(''); const [term,setTerm]=useState(''); const [uid,setUid]=useState('')
-  const [command,setCommand]=useState(Object.keys(c.commands).find(k=>k==='닉')||Object.keys(c.commands)[0])
+  const [command,setCommand]=useState(Object.keys(c.commands).find(k=>k===decodeURIComponent(location.hash.split('/')[2]||'닉'))||Object.keys(c.commands)[0])
   const [enabled,setEnabled]=useState('default'); const [revision,setRevision]=useState(0)
   const [filter,setFilter]=useState(''); const [refreshing,setRefreshing]=useState(false)
   const [refreshMessage,setRefreshMessage]=useState('')
@@ -143,6 +143,7 @@ function Access({c}:{c:Config}) {
     seen.add(k); return true
   })
   const selected=current?.commands[key]
+  const sim=useResource<{allowed:boolean;source:string}>(current&&subject?'console/simulate'+query({uid,scope,subject,key,value:enabled}):null,revision)
   return <Panel title="명령어 권한" subtitle="개인 설정이 직급 설정보다 우선합니다. 기본은 개별 설정을 제거합니다.">
     <div className="form-stack">
       <div className="segmented">{(['role','user'] as const).map(s=><button type="button" key={s} aria-pressed={scope===s} onClick={()=>setScope(s)}>{s==='role'?'직급별':'개인별'}</button>)}</div>
@@ -178,6 +179,7 @@ function Access({c}:{c:Config}) {
         {rules.error?<ErrorState message={rules.error}/>:<small>선택한 {scope==='role'?'직급':'개인'} 설정 · {rules.loading?'조회 중':explicit===true?'허용':explicit===false?'차단':'기본'}</small>}
         <Field label="변경할 권한"><select value={enabled} onChange={e=>setEnabled(e.target.value)}>
           <option value="true">허용</option><option value="false">차단</option><option value="default">기본</option></select></Field>
+        {current&&(sim.error?<ErrorState message={sim.error}/>:sim.data&&<div className="rows"><div><span>저장 후 예상 권한</span><strong>{sim.data.allowed?'허용':'차단'} · {sim.data.source}</strong></div></div>)}
         <button className="primary" disabled={!subject||rules.loading||!!rules.error||a.busy}>권한 저장</button><Notice text={a.status}/>
       </form>
       {current&&<details className="disclosure"><summary>사용자의 전체 명령어 권한</summary>
@@ -361,7 +363,7 @@ function Tools({c}:{c:Config}) {
   </>
 }
 export function BotOpsPage({revision}:{revision:number}) {
-  const [section,setSection]=useState<Section>('rooms'); const [local,setLocal]=useState(0)
+  const [section,setSection]=useState<Section>(sections.find(([id])=>id===location.hash.split('/')[1])?.[0]||'rooms'); const [local,setLocal]=useState(0)
   const config=useResource<Config>('ops/config',revision+local)
   const [notice,setNotice]=useState('')
   const refresh=()=>{setNotice('변경 사항을 반영했습니다.');setLocal(n=>n+1)}

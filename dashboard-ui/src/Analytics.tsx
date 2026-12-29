@@ -1,4 +1,5 @@
-import { Activity as ActivityIcon, BarChart3, Users, MessagesSquare, UserRound, TrendingUp, RefreshCw } from 'lucide-react'
+import { Analysis } from './Console'
+import { Activity as ActivityIcon, BarChart3, Users, MessagesSquare, UserRound, TrendingUp, RefreshCw, UsersRound, ShieldCheck, History, HeartPulse, ArrowUpRight } from 'lucide-react'
 import { type Activity, type Summary, type Keywords, type KeywordSettings, number, post } from './api'
 import { useResource } from './hooks'
 import { Empty, ErrorState, Loading, Metric, Notice, Panel } from './ui'
@@ -31,6 +32,12 @@ export function Overview({ revision, refresh }: { revision: number; refresh: () 
       <Metric label="오늘 활동 사용자" value={number(d.active_users_today)} icon={Users} tone="violet"/>
       <Metric label="등록 사용자" value={number(d.users_total)} icon={UserRound} tone="amber"/>
     </div>
+    <div className="shortcuts">{[
+      {label:'사용자 비교 · 일괄 관리',path:'users/batch',Icon:UsersRound},
+      {label:'명령어 권한',path:'bot/roles',Icon:ShieldCheck},
+      {label:'활동 타임라인',path:'audit',Icon:History},
+      {label:'운영 알림 · 데이터 점검',path:'system/health',Icon:HeartPulse}
+    ].map(({label,path,Icon})=><a href={'#'+path} key={path}><Icon size={18}/>{label}<ArrowUpRight size={15}/></a>)}</div>
     <div className="overview-grid">
       <Panel title="최근 7일 활동" subtitle="본방 유효 채팅 수" action={<BarChart3 size={20} className="muted"/>}>
         {activity.loading ? <Loading/> : activity.error ? <ErrorState message={activity.error}/> : activity.data && <ActivityChart data={activity.data}/>}
@@ -51,7 +58,7 @@ export function ActivityPage({ revision }: { revision: number }) {
   const settings = useResource<KeywordSettings>('keyword-settings', revision)
   return <>
     <div className="section-intro"><div><span className="eyebrow">ANALYTICS</span><h1>활동 분석</h1><p>본방 활동과 키워드 흐름을 살펴보세요.</p></div></div>
-    <Panel title="최근 7일 활동" subtitle="본방 유효 채팅 수">
+    <Analysis/><Panel title="최근 7일 활동" subtitle="본방 유효 채팅 수">
       {activity.loading ? <Loading/> : activity.error ? <ErrorState message={activity.error}/> : activity.data && <ActivityChart data={activity.data}/>}
     </Panel>
     <div className="two-col">

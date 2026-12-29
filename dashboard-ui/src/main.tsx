@@ -4,6 +4,7 @@ import { LayoutDashboard, Users, ChartNoAxesCombined, Trophy, ClipboardList, Set
 import { request, setLoginToken, setSession, type Summary } from './api'
 import { Loading } from './ui'
 import './style.css'
+import { Quick } from './Console'
 
 const BotOpsPage = lazy(() => import('./BotOps').then(m => ({ default: m.BotOpsPage })))
 const Overview = lazy(() => import('./Analytics').then(m => ({ default: m.Overview })))
@@ -24,7 +25,7 @@ const pages = [
 ] as const
 type Page = typeof pages[number]['id']
 function currentPage(): Page {
-  const hash = location.hash.slice(1)
+  const hash = location.hash.slice(1).split('/')[0]
   return pages.find(p => p.id === hash)?.id || 'overview'
 }
 function Brand() {
@@ -60,7 +61,7 @@ function App() {
   const [menu, setMenu] = useState(false)
   const [expired, setExpired] = useState(false)
   useEffect(() => {
-    const hash = () => { setPage(currentPage()); setMenu(false) }
+    const hash = () => { setPage(currentPage()); setRevision(n=>n+1); window.scrollTo(0,0); setMenu(false) }
     const expire = () => { setSession(''); setAuthenticated(false); setExpired(true); setMenu(false) }
     window.addEventListener('hashchange', hash)
     window.addEventListener('dashboard-session-expired', expire)
@@ -83,9 +84,9 @@ function App() {
     <div className="workspace">
       <header className="topbar"><div className="breadcrumb"><button className="menu-button" aria-label="메뉴 열기" onClick={() => setMenu(true)}><Menu size={20}/></button>
         <span>관리자 콘솔</span><span className="crumb-sep">/</span><strong>{active.title}</strong></div>
-        <div className="session-pill"><span className="status-dot"/> 관리자 연결됨</div></header>
+        <Quick pages={pages}/><div className="session-pill"><span className="status-dot"/> 관리자 연결됨</div></header>
       <main className="content">
-        <Suspense fallback={<Loading/>}>
+        <Suspense key={location.hash} fallback={<Loading/>}>
         {page === 'overview' && <Overview revision={revision} refresh={() => setRevision(n => n + 1)}/>}
         {page === 'bot' && <BotOpsPage revision={revision}/>}
         {page === 'users' && <UsersPage revision={revision}/>}

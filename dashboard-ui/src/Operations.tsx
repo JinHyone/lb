@@ -1,3 +1,4 @@
+import { HealthPanel, Backups, Timeline } from './Console'
 import { useState } from 'react'
 import { dateTime, number, request } from './api'
 import { useResource } from './hooks'
@@ -24,7 +25,7 @@ export function AuditPage({ revision }: { revision: number }) {
   return <>
     <div className="section-intro"><div><span className="eyebrow">MODERATION</span><h1>관리 기록</h1><p>경고 부여와 취소 이력을 확인합니다.</p></div>
       <button onClick={() => setLocal(n => n + 1)}>새로고침</button></div>
-    <Panel title="경고 관리 이력">{r.loading ? <Loading/> : r.error ? <ErrorState message={r.error}/> : !r.data?.entries.length ? <Empty/> :
+    <Timeline/><Panel title="경고 관리 이력">{r.loading ? <Loading/> : r.error ? <ErrorState message={r.error}/> : !r.data?.entries.length ? <Empty/> :
       <div className="table-scroll"><table><thead><tr><th>사용자</th><th>작업</th><th>사유</th><th>시각</th></tr></thead>
         <tbody>{r.data.entries.map((a, i) => <tr key={i}><td>{a.name}</td><td><span className={'chip ' + (a.action === 'warn' ? 'warning' : '')}>{a.action === 'warn' ? '경고' : '취소'}</span></td>
           <td className="break">{a.reason}</td><td>{dateTime(a.created_at)}</td></tr>)}</tbody></table></div>}</Panel>
@@ -43,7 +44,7 @@ export function SystemPage({ revision }: { revision: number }) {
   }
   return <>
     <div className="section-intro"><div><span className="eyebrow">SYSTEM</span><h1>시스템 · 설정</h1><p>봇 설정과 서버 상태를 확인합니다.</p></div></div>
-    <div className="two-col">
+    <HealthPanel/><Backups/><div className="two-col">
       <Panel title="봇 설정">{settings.loading ? <Loading/> : settings.error ? <ErrorState message={settings.error}/> : settings.data && <div className="rows">
         <div><span>본방</span><strong>{settings.data.main_room_configured ? '설정됨' : '미설정'}</strong></div>
         <div><span>관리자방</span><strong>{settings.data.admin_room_configured ? '설정됨' : '미설정'}</strong></div>

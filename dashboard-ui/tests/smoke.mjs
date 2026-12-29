@@ -23,6 +23,10 @@ try {
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   const data = {
+    'console/health':{alerts:{},logs:[],webhook:{count:1,errors:0,ms:23},latency:5},
+    'console/people':{users:[{user_id:'U1',display_name:'테스트',roles:['인증자'],recent:52,previous:21,warnings:1}],more:false},
+    'console/timeline':[], 'console/backups':[], 'console/simulate':{allowed:true,source:'예상'},
+    'console/insights':{heat:Array.from({length:7},()=>Array(24).fill(5)),events:[],trends:[]},
     'ops/config': { rooms: [{id:'group:G',name:'본방 테스트'}], main:'group:G', admin:null, weekly:false,
       welcomes:{}, activity:{male_min:80,female_min:60,male_emojis:['🎢'],female_emojis:['👩']},
       roles:{'방장':'','인증자':''}, assignable_roles:['인증자'], commands:{'닉':'nickname_generate'},
@@ -94,7 +98,13 @@ try {
   await page.getByRole('button', {name:'도구 · 이력'}).click()
   await page.getByRole('heading', {name:'닉네임 생성'}).waitFor()
   await page.getByRole('link', { name: '사용자 관리' }).click()
+  await page.getByRole('button',{name:'상세 검색 · 비교 · 일괄 관리'}).click()
+  await page.getByLabel('테스트 선택').check()
+  await page.getByText('변경 미리 보기').waitFor()
+  await page.getByRole('button',{name:'개인별 관리'}).click()
   await page.getByRole('button', { name: /테스트/ }).click()
+  await page.getByText('활동 캘린더').click()
+  await page.getByLabel('활동 월').waitFor()
   await page.getByRole('button', { name: '채팅 기록' }).click()
   await page.getByText('테스트 메시지').waitFor()
   await page.getByRole('button', { name: '삭제된 기록' }).click()
@@ -102,13 +112,18 @@ try {
   await page.getByRole('button', { name: '정보 수정 · 경고' }).click()
   await page.getByText('본방 경고 관리').waitFor()
   for (const title of ['활동 분석', '레벨 순위', '관리 기록', '시스템 · 설정']) {
-    await page.getByRole('link', { name: title }).click()
+    await page.getByRole('link', { name: title, exact:true }).click()
     await page.getByRole('heading', { name: title, exact: true, level: 1 }).waitFor()
   }
   await page.setViewportSize({ width: 390, height: 844 })
   await page.getByRole('button', { name: '메뉴 열기' }).click()
   await page.getByRole('link', { name: '운영 현황' }).click()
   await page.getByText('12,345').waitFor()
+  await page.getByRole('button',{name:'빠른 검색'}).click()
+  await page.getByPlaceholder('메뉴, 사용자, 명령어 검색').fill('활동 분석')
+  await page.getByRole('dialog').getByText('활동 분석').click()
+  await page.getByText('요일 · 시간대별 유효 채팅').waitFor()
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
   assert.deepEqual(errors, [])
   console.log('Dashboard browser smoke test passed')
 } finally {

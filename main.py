@@ -69,13 +69,19 @@ async def operational_metrics(request: Request, call_next):
     from linebot_app.monitoring import record_request
     start = time.monotonic()
     status = 500
+    error = None
     try:
         response = await call_next(request)
         status = response.status_code
         if request.url.path.startswith("/api/dashboard/"):
             response.headers["Cache-Control"] = "no-store"
         return response
+    except Exception as exc:
+        error = type(exc).__name__
+        raise
     finally:
+        from linebot_app.monitoring import observe
+        observe(request.url.path,status,time.monotonic()-start,error)
         record_request(status, time.monotonic() - start)
         if status >= 500 and hasattr(request.app.state, "notify_error"):
             request.app.state.notify_error()
@@ -104,6 +110,8 @@ from linebot_app.dashboard import router as dashboard_router, authorize
 app.include_router(dashboard_router)
 from linebot_app.dashboard_ops import router as dashboard_ops_router
 app.include_router(dashboard_ops_router)
+from linebot_app.console import router as console_router
+app.include_router(console_router)
 
 @app.get("/api/dashboard/summary")
 async def dashboard_summary(request: Request):

@@ -362,6 +362,10 @@ async def initialize_database() -> dict[str, str]:
                         id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, action TEXT NOT NULL,
                         target TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())""")
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(11)")
+                if not await conn.fetchval("SELECT 1 FROM schema_migrations WHERE version=12"):
+                    from .console import MIGRATION
+                    await conn.execute(MIGRATION)
+                    await conn.execute("INSERT INTO schema_migrations(version) VALUES(12)")
             activity_settings = await conn.fetch(
             "SELECT key, value FROM bot_metadata WHERE key LIKE 'activity_%' OR key LIKE 'role_emoji_%'"
             )

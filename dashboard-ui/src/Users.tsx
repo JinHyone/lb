@@ -1,3 +1,4 @@
+import { Directory, Calendar, Timeline } from './Console'
 import { useEffect, useState } from 'react'
 import { Search, ChevronLeft, ChevronRight, UserRound, MessageSquare, ShieldAlert, Pencil } from 'lucide-react'
 import { type User, type UserDetail, type Progress, type Edits, dateTime, number, post, query } from './api'
@@ -6,11 +7,13 @@ import { ChatHistory } from './ChatHistory'
 import { Empty, ErrorState, Field, Loading, Notice, Panel } from './ui'
 
 export function UsersPage({ revision }: { revision: number }) {
+  const [advanced,mode]=useState(location.hash==="#users/batch")
+  const uid=location.hash==='#users/batch'?'':decodeURIComponent(location.hash.split('/')[1]||'')
   const [search, setSearch] = useState('')
   const [term, setTerm] = useState('')
   const [status, setStatus] = useState('all')
   const [page, setPage] = useState(1)
-  const [selected, setSelected] = useState<User | null>(null)
+  const [selected, setSelected] = useState<User | null>(uid?{user_id:uid,display_name:null,last_seen:"",alias:""}:null)
   useEffect(() => {
     const timer = setTimeout(() => { setTerm(search.trim()); setPage(1) }, 300)
     return () => clearTimeout(timer)
@@ -18,7 +21,8 @@ export function UsersPage({ revision }: { revision: number }) {
   const list = useResource<{ users: User[]; more: boolean }>('users' + query({ q: term, status, page }), revision)
   return <>
     <div className="section-intro"><div><span className="eyebrow">COMMUNITY</span><h1>사용자 관리</h1><p>사용자 정보, 채팅 기록과 경고를 관리합니다.</p></div></div>
-    <div className="users-layout">
+    <div className="segmented"><button aria-pressed={!advanced} onClick={()=>mode(false)}>개인별 관리</button><button aria-pressed={advanced} onClick={()=>mode(true)}>상세 검색 · 비교 · 일괄 관리</button></div>
+    {advanced?<Directory/>:<div className="users-layout">
       <Panel title="사용자 목록" className="user-list-panel">
         <div className="form-stack">
           <div className="search-box"><Search size={17}/><input aria-label="사용자 검색" value={search} onChange={e => setSearch(e.target.value)} placeholder="닉네임 또는 ID"/></div>
@@ -38,7 +42,7 @@ export function UsersPage({ revision }: { revision: number }) {
           <span>{page} 페이지</span><button aria-label="다음 페이지" disabled={!list.data?.more} onClick={() => setPage(p => p + 1)}><ChevronRight size={16}/></button></div>
       </Panel>
       {selected ? <UserPanel key={selected.user_id} user={selected}/> : <Panel className="select-placeholder"><Empty>왼쪽에서 사용자를 선택하세요.</Empty></Panel>}
-    </div>
+    </div>}
   </>
 }
 function UserPanel({ user }: { user: User }) {
@@ -76,6 +80,8 @@ function UserPanel({ user }: { user: User }) {
         <div><span>최근 활동</span><strong>{dateTime(detail.data.user.last_seen)}</strong></div>
         <div><span>관리자 메모</span><strong className="break">{edits.data?.memo || '없음'}</strong></div>
       </div>
+      {progress.data&&<Calendar p={progress.data}/>}
+      <details className="disclosure"><summary>사용자 활동 기록</summary><Timeline uid={uid}/></details>
       <HistoryList title="닉네임 변경" items={detail.data.nicknames.map(n => n.old_name + ' → ' + n.new_name + ' · ' + dateTime(n.changed_at))}/>
       <HistoryList title="입퇴장 기록" items={detail.data.membership.map(n => (n.chat_name || '대화방') + ' · ' + (n.event_type === 'joined' ? '입장' : '퇴장') + ' · ' + dateTime(n.occurred_at))}/>
       <HistoryList title="경고 기록" items={detail.data.warnings.map(n => (n.active ? '유효' : '취소') + ' · ' + dateTime(n.created_at) + ' · ' + (n.reason || '사유 미기록'))}/>
