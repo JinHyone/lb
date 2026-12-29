@@ -65,7 +65,8 @@ async def message_image(request: Request, message_id: int):
     async with db_connect() as db:
         row = await db.conn.fetchrow("""SELECT content_type,data FROM message_media
             WHERE message_id=$1 AND status='ready'""", message_id)
-    if not row or row['content_type'] not in ('image/jpeg', 'image/png', 'video/mp4') or row['data'] is None:
+    from .chat_media import MEDIA_MIME_TYPES
+    if not row or row['content_type'] not in MEDIA_MIME_TYPES or row['data'] is None:
         raise HTTPException(404, '이미지 없음')
     return Response(content=bytes(row['data']), media_type=row['content_type'],
                     headers={'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff'})

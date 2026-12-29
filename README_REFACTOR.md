@@ -326,7 +326,7 @@ Keyword rankings use distinct message counts, distinct author counts and previou
 ## 관리자 채팅 기록과 이미지
 
 - 대시보드의 사용자 관리에서 사용자를 선택하면 전체 대화방 또는 본방의 보존된 채팅을 조회할 수 있습니다. 이전 기록은 30개씩 불러옵니다.
-- 수신한 이미지 원본은 LINE 콘텐츠 API에서 백그라운드로 가져와 PostgreSQL에 저장합니다. JPEG와 PNG, 최대 10 MiB를 지원합니다. 일시적인 실패는 최대 5회 시도합니다.
+- 수신한 이미지 원본은 LINE 콘텐츠 API에서 백그라운드로 가져와 PostgreSQL에 저장합니다. JPEG, PNG, GIF, WebP, BMP, TIFF, AVIF, HEIC, HEIF를 최대 20 MiB까지 저장합니다. 4개 작업자가 새 메시지 저장 직후 대기열을 처리하며 일시적인 실패는 최대 5회 시도합니다. LINE이 실제로 제공하는 형식만 저장할 수 있습니다.
 - 이미지 열람 API는 기존 관리자 토큰이 필요합니다. 기존 이미지의 LINE 메시지 ID가 남아 있으면 저장을 시도합니다. LINE에서 이미 삭제했거나 접근할 수 없는 이미지는 복구할 수 없습니다.
 - 상세 채팅과 이미지에는 기존 RETENTION_DAYS 보존 정책이 적용됩니다. 정리 시 메시지와 연결된 이미지도 삭제됩니다. 이미지 저장으로 DB 용량이 늘어나므로 저장 공간과 백업 정책을 확인하세요.
 

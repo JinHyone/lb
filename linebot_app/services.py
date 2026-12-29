@@ -160,6 +160,9 @@ async def record_event(
                         (event_id, chat_id, user_id, message_text, now),
                     )
             await db.commit()
+            if message_type in ("image", "video") and line_message_id:
+                from .chat_media import notify_media_available
+                notify_media_available()
             return {"is_new_user": is_new, "created_at": now}
         except BaseException:
             await db.rollback()

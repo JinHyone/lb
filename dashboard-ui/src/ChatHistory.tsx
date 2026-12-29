@@ -25,7 +25,8 @@ function StoredMedia({ id, video = false }: { id: string; video?: boolean }) {
     return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl) }
   }, [id, attempt])
   if (url && video) return <video className="message-image" controls playsInline preload="metadata" src={url}/>
-  if (url) return <img className="message-image" src={url} alt="사용자가 보낸 이미지"/>
+  if (url) return <div><img className="message-image" src={url} alt="사용자가 보낸 이미지"/>
+    <a href={url} download={'line-image-' + id}>이미지 다운로드</a></div>
   return <div><button disabled={busy} onClick={() => setAttempt(n => n + 1)}>
     <ImageIcon size={15}/> {busy ? '불러오는 중' : video ? '동영상 재생' : '이미지 보기'}</button>{error && <p className="error">{error}</p>}</div>
 }

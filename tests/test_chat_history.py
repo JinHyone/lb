@@ -82,3 +82,26 @@ class VideoTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(chat_media, 'db_connect', db):
             await chat_media.process_image(blob, dict(message_id=2, line_message_id='v', attempts=1, message_type='video'), 'token')
         self.assertEqual(conn.execute.await_args.args[3], 'video/mp4')
+
+class ExpandedImageTests(unittest.TestCase):
+    def test_signatures(self):
+        cases = [
+            (b'GIF89a123', 'image/gif'),
+            (b'RIFF1234WEBPdata', 'image/webp'),
+            (b'BM' + b'0' * 12, 'image/bmp'),
+            (b'II*\x00data', 'image/tiff'),
+            (bytearray(b'\x00\x00\x00\x18ftypmif1\x00\x00\x00\x00avifmif1'), 'image/avif'),
+            (b'\x00\x00\x00\x10ftypheic\x00\x00\x00\x00', 'image/heic'),
+            (b'\x00\x00\x00\x10ftypmif1\x00\x00\x00\x00', 'image/heif'),
+        ]
+        for data, mime in cases:
+            with self.subTest(mime=mime):
+                self.assertEqual(chat_media.image_content_type(data), mime)
+        self.assertIsNone(chat_media.image_content_type(b'RIFF1234WAVEdata'))
+        self.assertIsNone(chat_media.image_content_type(b'\x00\x00\x00\x80ftypavif'))
+        self.assertEqual(chat_media.MAX_IMAGE_BYTES, 20 * 1024 * 1024)
+
+    def test_limit_boundary(self):
+        data = b'\xff\xd8\xff' + b'x' * (chat_media.MAX_IMAGE_BYTES - 3)
+        self.assertEqual(chat_media.image_content_type(data), 'image/jpeg')
+        self.assertIsNone(chat_media.image_content_type(data + b'x'))
