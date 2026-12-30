@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from contextlib import asynccontextmanager
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -261,6 +262,7 @@ async def initialize_database() -> dict[str, str]:
         min_size=pool_min,
         max_size=pool_max,
         command_timeout=settings.db_command_timeout,
+        max_inactive_connection_lifetime=60,
         ssl=ssl_setting,
     )
     try:
@@ -268,7 +270,8 @@ async def initialize_database() -> dict[str, str]:
             async with conn.transaction():
                 await conn.execute("SELECT pg_advisory_xact_lock(7214062026)")
                 await conn.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())")
-                if not await conn.fetchval("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=1)"):
+                applied = {row[0] for row in await conn.fetch("SELECT version FROM schema_migrations")}
+                if 1 not in applied:
                     for statement in SCHEMA.split(";"):
                         if statement.strip():
                             await conn.execute(statement)
@@ -302,40 +305,40 @@ async def initialize_database() -> dict[str, str]:
                         )
 
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(1)")
-                if not await conn.fetchval("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=2)"):
+                if 2 not in applied:
                     await conn.execute("CREATE TABLE IF NOT EXISTS processed_message_ids (message_id TEXT PRIMARY KEY)")
                     await conn.execute("INSERT INTO processed_message_ids(message_id) SELECT DISTINCT line_message_id FROM messages WHERE line_message_id IS NOT NULL AND line_message_id <> '' ON CONFLICT DO NOTHING")
                     await conn.execute("INSERT INTO processed_events(event_id,processed_at) SELECT event_id,created_at FROM messages WHERE event_id IS NOT NULL ON CONFLICT DO NOTHING")
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(2)")
-                if not await conn.fetchval("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=3)"):
+                if 3 not in applied:
                     await conn.execute("CREATE TABLE IF NOT EXISTS admin_user_edits (user_id TEXT PRIMARY KEY, alias TEXT NOT NULL DEFAULT '', memo TEXT NOT NULL DEFAULT '', xp_offset BIGINT NOT NULL DEFAULT 0)")
                     await conn.execute("CREATE TABLE IF NOT EXISTS admin_data_audit (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, user_id TEXT NOT NULL, field TEXT NOT NULL, before_value TEXT NOT NULL, after_value TEXT NOT NULL, reason TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())")
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(3)")
-                if not await conn.fetchval("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=4)"):
+                if 4 not in applied:
                     await conn.execute("CREATE TABLE IF NOT EXISTS daily_mvp_days (activity_date DATE PRIMARY KEY, finalized_at TIMESTAMPTZ NOT NULL DEFAULT now())")
                     await conn.execute("CREATE TABLE IF NOT EXISTS daily_mvp_results (activity_date DATE NOT NULL REFERENCES daily_mvp_days(activity_date), user_id TEXT NOT NULL, message_count BIGINT NOT NULL, rank INTEGER NOT NULL, PRIMARY KEY(activity_date,user_id))")
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(4)")
-                if not await conn.fetchval("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=5)"):
+                if 5 not in applied:
                     await conn.execute("""CREATE TABLE IF NOT EXISTS keyword_index_state (room TEXT PRIMARY KEY, signature TEXT NOT NULL);
                     CREATE TABLE IF NOT EXISTS keyword_index_done (room TEXT NOT NULL, message_id BIGINT NOT NULL, day DATE NOT NULL, PRIMARY KEY(room,message_id));
                     CREATE TABLE IF NOT EXISTS keyword_index_daily (room TEXT NOT NULL, day DATE NOT NULL, user_id TEXT NOT NULL, word TEXT NOT NULL, n BIGINT NOT NULL, PRIMARY KEY(room,day,user_id,word));
                     CREATE INDEX IF NOT EXISTS keyword_done_day ON keyword_index_done(room,day);""")
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(5)")
-                if not await conn.fetchval("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=6)"):
+                if 6 not in applied:
                     await conn.execute("ALTER TABLE moderation_warnings ADD COLUMN IF NOT EXISTS reason TEXT NOT NULL DEFAULT ''")
                     await conn.execute("ALTER TABLE moderation_warnings ADD COLUMN IF NOT EXISTS cancelled_reason TEXT NOT NULL DEFAULT ''")
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(6)")
-                if not await conn.fetchval("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=7)"):
+                if 7 not in applied:
                     await conn.execute("""CREATE TABLE IF NOT EXISTS command_access_rules (
                         scope TEXT NOT NULL CHECK(scope IN ('role','user')), subject TEXT NOT NULL,
                         command TEXT NOT NULL, enabled BOOLEAN NOT NULL,
                         PRIMARY KEY(scope,subject,command))""")
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(7)")
-                if not await conn.fetchval("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=8)"):
+                if 8 not in applied:
                     await conn.execute("CREATE INDEX IF NOT EXISTS idx_keyword_reactions_global ON keyword_reactions(keyword, updated_at DESC)")
                     await conn.execute("CREATE INDEX IF NOT EXISTS idx_keyword_items_global ON keyword_reaction_items(keyword, chat_id, position)")
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(8)")
-                if not await conn.fetchval("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=9)"):
+                if 9 not in applied:
                     await conn.execute("""CREATE TABLE IF NOT EXISTS message_media (
                         message_id BIGINT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
                         status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','processing','ready','failed')),
@@ -350,50 +353,64 @@ async def initialize_database() -> dict[str, str]:
                         AND line_message_id IS NOT NULL AND line_message_id<>''
                         ON CONFLICT DO NOTHING""")
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(9)")
-                if not await conn.fetchval("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=10)"):
+                if 10 not in applied:
                     await conn.execute("ALTER TABLE messages ADD COLUMN IF NOT EXISTS unsent_at TEXT")
                     await conn.execute("""CREATE TABLE IF NOT EXISTS unsent_messages (
                         chat_id TEXT NOT NULL, line_message_id TEXT NOT NULL, unsent_at TEXT NOT NULL,
                         PRIMARY KEY(chat_id,line_message_id))""")
                     await conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_unsent_user ON messages(user_id,id DESC) WHERE unsent_at IS NOT NULL")
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(10)")
-                if not await conn.fetchval("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=11)"):
+                if 11 not in applied:
                     await conn.execute("""CREATE TABLE IF NOT EXISTS dashboard_ops_audit (
                         id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, action TEXT NOT NULL,
                         target TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())""")
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(11)")
-                if not await conn.fetchval("SELECT 1 FROM schema_migrations WHERE version=12"):
+                if 12 not in applied:
                     from .console import MIGRATION
                     await conn.execute(MIGRATION)
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(12)")
-                if not await conn.fetchval("SELECT 1 FROM schema_migrations WHERE version=13"):
+                if 13 not in applied:
                     await conn.execute("""INSERT INTO message_media(message_id)
                         SELECT id FROM messages WHERE message_type='video'
                         AND line_message_id IS NOT NULL AND line_message_id<>''
                         AND created_at::timestamptz > now() - interval '1 day'
                         ON CONFLICT DO NOTHING""")
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(13)")
-                if not await conn.fetchval("SELECT 1 FROM schema_migrations WHERE version=14"):
+                if 14 not in applied:
                     await conn.execute("""CREATE TABLE IF NOT EXISTS line_account_checks (
                         user_id TEXT PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
                         status TEXT NOT NULL CHECK(status IN ('available','unavailable','unknown')),
                         checked_at TIMESTAMPTZ NOT NULL DEFAULT now())""")
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(14)")
-                if not await conn.fetchval("SELECT 1 FROM schema_migrations WHERE version=15"):
+                if 15 not in applied:
                     await conn.execute("""CREATE INDEX IF NOT EXISTS idx_membership_named_room_recent
                         ON membership_events(chat_id,occurred_at DESC,id DESC)
                         WHERE nullif(chat_name,'') IS NOT NULL""")
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(15)")
-                if not await conn.fetchval("SELECT 1 FROM schema_migrations WHERE version=16"):
+                if 16 not in applied:
                     await conn.execute("""INSERT INTO message_media(message_id)
                         SELECT id FROM messages WHERE message_type='audio'
                         AND line_message_id IS NOT NULL AND line_message_id<>''
                         AND created_at::timestamptz > now() - interval '1 day'
                         ON CONFLICT DO NOTHING""")
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(16)")
-                if not await conn.fetchval("SELECT 1 FROM schema_migrations WHERE version=17"):
+                if 17 not in applied:
                     await conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_room_id ON messages(chat_id,id DESC)")
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(17)")
+                if 18 not in applied:
+                    await conn.execute("""CREATE TABLE IF NOT EXISTS media_assets (
+                        hash TEXT PRIMARY KEY, data BYTEA NOT NULL, size_bytes INTEGER NOT NULL, thumbnail BYTEA
+                    )""")
+                    await conn.execute("""ALTER TABLE message_media ADD COLUMN IF NOT EXISTS
+                        asset_hash TEXT REFERENCES media_assets(hash)""")
+                    await conn.execute("""CREATE INDEX IF NOT EXISTS idx_message_media_lease
+                        ON message_media(lease_until) WHERE status='processing'""")
+                    await conn.execute("""CREATE INDEX IF NOT EXISTS idx_message_media_asset
+                        ON message_media(asset_hash) WHERE asset_hash IS NOT NULL""")
+                    await conn.execute("INSERT INTO schema_migrations(version) VALUES(18)")
+                if 19 not in applied:
+                    await conn.execute(Path(__file__).with_name("ingest.sql").read_text(encoding="utf-8"))
+                    await conn.execute("INSERT INTO schema_migrations(version) VALUES(19)")
             activity_settings = await conn.fetch(
             "SELECT key, value FROM bot_metadata WHERE key LIKE 'activity_%' OR key LIKE 'role_emoji_%'"
             )

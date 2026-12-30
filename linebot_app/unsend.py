@@ -28,6 +28,19 @@ async def handle_unsend(event):
             for row in changed:
                 if row["event_id"]:
                     await db.execute("DELETE FROM mentions WHERE event_id=?", (row["event_id"],))
-            # Rebuild this room's keyword index without the unsent content.
+            # Only rebuild affected users on the days actually indexed.
             await db.execute("SELECT pg_advisory_xact_lock(724902)")
-            await db.execute("DELETE FROM keyword_index_state WHERE room=?", (chat_id,))
+            await db.execute("""WITH affected AS MATERIALIZED (
+                    SELECT DISTINCT d.day,coalesce(m.user_id,'') AS uid
+                    FROM keyword_index_done d JOIN messages m ON m.id=d.message_id
+                    WHERE d.room=? AND d.message_id=ANY(?::bigint[])
+                ), cleared AS (
+                    DELETE FROM keyword_index_daily k USING affected a
+                    WHERE k.room=? AND k.day=a.day AND k.user_id=a.uid
+                )
+                DELETE FROM keyword_index_done d USING messages m, affected a
+                WHERE d.room=? AND d.day=a.day AND d.message_id=m.id
+                  AND coalesce(m.user_id,'')=a.uid""",
+                (chat_id, [row["id"] for row in changed], chat_id, chat_id))
+    from .keyword_index import notify_index
+    notify_index()

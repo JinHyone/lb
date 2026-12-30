@@ -1,6 +1,7 @@
 """Persist LINE media promptly in a durable PostgreSQL queue."""
 import asyncio
 import logging
+import hashlib
 import secrets
 
 from .database import db_connect
@@ -11,7 +12,7 @@ MAX_VIDEO_BYTES = 50 * 1024 * 1024
 MAX_AUDIO_BYTES = 50 * 1024 * 1024
 MAX_ATTEMPTS = 5
 MEDIA_WORKERS = 4
-QUEUE_POLL_SECONDS = 0.75
+QUEUE_RECOVERY_SECONDS = 1800
 IMAGE_MIME_TYPES = frozenset({
     "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp",
     "image/tiff", "image/avif", "image/heic", "image/heif",
@@ -92,15 +93,16 @@ def image_content_type(data: bytes) -> str | None:
 async def claim_image():
     token = secrets.token_hex(16)
     async with db_connect() as db:
-        await db.conn.execute("""UPDATE message_media SET status='failed',claim_token=NULL,lease_until=NULL
-            WHERE status='processing' AND lease_until<=now() AND attempts>=$1""", MAX_ATTEMPTS)
-        row = await db.conn.fetchrow("""WITH candidate AS (
+        row = await db.conn.fetchrow("""WITH expired AS (
+            UPDATE message_media SET status='failed',claim_token=NULL,lease_until=NULL
+            WHERE status='processing' AND lease_until<=now() AND attempts>=$1
+        ), candidate AS (
             SELECT message_id FROM message_media
             WHERE attempts<$1 AND ((status='pending' AND next_attempt<=now())
                 OR (status='processing' AND lease_until<=now()))
             ORDER BY message_id FOR UPDATE SKIP LOCKED LIMIT 1
         ) UPDATE message_media mm SET status='processing',attempts=mm.attempts+1,
-            claim_token=$2,lease_until=now()+interval '120 seconds'
+            claim_token=$2,lease_until=now()+interval '210 seconds'
           FROM candidate c, messages m
           WHERE mm.message_id=c.message_id AND m.id=mm.message_id
           RETURNING mm.message_id,mm.attempts,m.line_message_id,m.message_type""", MAX_ATTEMPTS, token)
@@ -138,45 +140,101 @@ async def process_image(blob_api, row, token):
         permanent = status in (400, 403, 404, 410)
         log.warning("채팅 미디어 다운로드 실패 (메시지 ID: %s, HTTP 상태: %s, 오류: %s)",
                     row["message_id"], status, type(exc).__name__)
+    if mime:
+        payload = bytes(data)
+        digest = await asyncio.to_thread(lambda: hashlib.sha256(payload).hexdigest())
+        # Avoid uploading duplicate binary data. Keep the token check in both writes.
+        if len(payload) >= 4096:
+            async with db_connect() as db:
+                linked = await db.conn.execute("""UPDATE message_media mm SET status='ready',
+                    content_type=$3,data=NULL,asset_hash=$4,claim_token=NULL,lease_until=NULL
+                    FROM media_assets a WHERE mm.message_id=$1 AND mm.claim_token=$2 AND a.hash=$4""",
+                    row["message_id"], token, mime, digest)
+            if linked == "UPDATE 1":
+                return
+        thumbnail = None
+        if mime in IMAGE_MIME_TYPES:
+            from .chat_thumbnails import make_thumbnail
+            try:
+                thumbnail = await asyncio.to_thread(make_thumbnail, payload)
+            except Exception:
+                log.warning("미디어 미리보기 생성 실패 (메시지 ID: %s)", row["message_id"], exc_info=True)
+        from .object_store import upload, writes_enabled
+        key = None
+        if writes_enabled():
+            try:
+                key = await upload(payload, mime)
+            except Exception as exc:
+                log.warning("R2 업로드 실패, DB에 원본 저장 (%s)", type(exc).__name__)
+        if thumbnail and len(thumbnail) >= len(payload) and not key:
+            thumbnail = None
     async with db_connect() as db:
         if mime:
-            await db.conn.execute("""UPDATE message_media SET status='ready',content_type=$3,data=$4,
+            await db.conn.execute("""WITH asset AS (
+                INSERT INTO media_assets(hash,data,size_bytes,thumbnail,object_key)
+                SELECT $5,$4::bytea,$7,$6,$8 FROM message_media WHERE message_id=$1 AND claim_token=$2
+                ON CONFLICT(hash) DO NOTHING
+            ) UPDATE message_media SET status='ready',content_type=$3,data=NULL,asset_hash=$5,
                 claim_token=NULL,lease_until=NULL WHERE message_id=$1 AND claim_token=$2""",
-                row["message_id"], token, mime, bytes(data))
+                row["message_id"], token, mime, None if key else payload, digest, thumbnail, len(payload), key)
         else:
             failed = permanent or row["attempts"] >= MAX_ATTEMPTS
             delay = min(60, (5 if row.get("message_type") in ("audio", "video") else 1) * 2 ** (row["attempts"] - 1))
             await db.conn.execute("""UPDATE message_media SET status=$3,claim_token=NULL,lease_until=NULL,
                 next_attempt=now()+$4 * interval '1 second' WHERE message_id=$1 AND claim_token=$2""",
                 row["message_id"], token, "failed" if failed else "pending", float(delay))
+            if not failed:
+                asyncio.get_running_loop().call_later(delay, notify_media_available)
 
 
-async def _media_worker(blob_api, wakeup):
-    while True:
-        # Clear before claiming so an enqueue during the query is not lost.
-        wakeup.clear()
+async def image_storage_loop(blob_api):
+    """Dispatch up to MEDIA_WORKERS downloads using one idle database poller."""
+    global _wakeup
+    wakeup = asyncio.Event()
+    _wakeup = wakeup
+    slots = asyncio.Semaphore(MEDIA_WORKERS)
+    loop = asyncio.get_running_loop()
+    recovery = loop.call_later(215, wakeup.set)
+
+    async def process_claim(claim):
         try:
-            claim = await claim_image()
-            if claim:
-                await process_image(blob_api, *claim)
-                continue
+            await process_image(blob_api, *claim)
         except asyncio.CancelledError:
             raise
         except Exception:
             log.exception("채팅 미디어 저장 작업 실패")
-        try:
-            await asyncio.wait_for(wakeup.wait(), QUEUE_POLL_SECONDS)
-        except TimeoutError:
-            pass
+            loop.call_later(215, wakeup.set)
+        finally:
+            # If the dispatcher was at capacity it is already waiting on this semaphore.
+            slots.release()
 
-
-async def image_storage_loop(blob_api):
-    global _wakeup
-    wakeup = asyncio.Event()
-    _wakeup = wakeup
     try:
         async with asyncio.TaskGroup() as group:
-            for _ in range(MEDIA_WORKERS):
-                group.create_task(_media_worker(blob_api, wakeup))
+            while True:
+                await slots.acquire()
+                # Clear before querying so a commit during the query is observed.
+                wakeup.clear()
+                try:
+                    claim = await claim_image()
+                except asyncio.CancelledError:
+                    slots.release()
+                    raise
+                except Exception:
+                    slots.release()
+                    log.exception("채팅 미디어 큐 조회 실패")
+                    try:
+                        await asyncio.wait_for(wakeup.wait(), 60)
+                    except TimeoutError:
+                        pass
+                    continue
+                if claim:
+                    group.create_task(process_claim(claim))
+                    continue
+                slots.release()
+                try:
+                    await asyncio.wait_for(wakeup.wait(), QUEUE_RECOVERY_SECONDS)
+                except TimeoutError:
+                    pass
     finally:
+        recovery.cancel()
         _wakeup = None

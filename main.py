@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.gzip import GZipMiddleware
 
 load_dotenv()
 
@@ -66,6 +67,23 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="LINE 커뮤니티 봇", version="2.1.0", lifespan=lifespan)
 
 
+class DashboardCompression:
+    """Compress textual responses only, without buffering large media."""
+    def __init__(self, app):
+        self.app = app
+        self.compressed = GZipMiddleware(app, minimum_size=1024, compresslevel=4)
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path", "")
+        binary = ("/api/dashboard/message-", "/api/dashboard/ops/reply-image/")
+        compress = (path.startswith(("/api/dashboard/", "/dashboard-assets/assets/"))
+                    and not path.startswith(binary))
+        await (self.compressed if compress else self.app)(scope, receive, send)
+
+
+app.add_middleware(DashboardCompression)
+
+
 @app.middleware("http")
 async def operational_metrics(request: Request, call_next):
     from linebot_app.monitoring import record_request
@@ -77,6 +95,9 @@ async def operational_metrics(request: Request, call_next):
         status = response.status_code
         if request.url.path.startswith("/api/dashboard/"):
             response.headers["Cache-Control"] = "no-store"
+        elif request.url.path.startswith("/dashboard-assets/assets/") and response.status_code in (200, 304):
+            # Vite generates content-hashed filenames in this directory.
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return response
     except Exception as exc:
         error = type(exc).__name__
@@ -120,7 +141,7 @@ async def dashboard_summary(request: Request):
     """Return operational metrics only to a caller with the dashboard admin token."""
     authorize(request)
 
-    current = await statistics()
+    current = await statistics(include_top=False)
     async with db_connect() as db:
         users_row = await (await db.execute("SELECT COUNT(*) AS n FROM users")).fetchone()
         chats_row = await (await db.execute("SELECT COUNT(DISTINCT chat_id) AS n FROM messages")).fetchone()
@@ -147,10 +168,10 @@ async def dashboard_activity(request: Request):
         if not room: return {"configured": False, "days": []}
         end = reports.today()
         start = end - timedelta(days=6)
-        data = await reports.messages(db, room, start, end+timedelta(days=1))
-    counts = Counter(t.date() for _,t in data)
+        data, _ = await reports.buckets(db, room, start, end+timedelta(days=1))
+    counts = reports.by_day(data)
     active = defaultdict(set)
-    for r,t in data: active[t.date()].add(r['user_id'])
+    for uid,day,_ in data: active[day].add(uid)
     return {"configured": True, "days": [{"date": str(start+timedelta(days=i)), "messages": counts[start+timedelta(days=i)], "users": len(active[start+timedelta(days=i)])} for i in range(7)]}
 
 
@@ -194,6 +215,10 @@ async def admin_cleanup(request: Request):
 @app.get("/report-images/{token}", include_in_schema=False)
 async def report_image(token: str):
     if not re.fullmatch(r"[A-Za-z0-9_-]{43}",token): raise HTTPException(404)
+    from linebot_app.image_reports import report_bytes
+    cached = report_bytes(token)
+    if cached is not None:
+        return Response(content=cached,media_type="image/png",headers={"Cache-Control":"private, no-store"})
     async with db_connect() as db:
         row=await (await db.execute("SELECT image_data FROM report_images WHERE token=? AND expires_at>?",(token,int(time.time())))).fetchone()
     if not row: raise HTTPException(404)

@@ -67,11 +67,12 @@ class Settings:
     cleanup_interval_seconds: int
     profile_cache_ttl_hours: int
     admin_api_token: str
+    media_retention_days: int = 0
 
     @classmethod
     def from_env(cls) -> "Settings":
-        pool_min = _int_env("DB_POOL_MIN", 1, minimum=1)
-        pool_max = _int_env("DB_POOL_MAX", 5, minimum=pool_min)
+        pool_min = _int_env("DB_POOL_MIN", 0, minimum=0)
+        pool_max = _int_env("DB_POOL_MAX", 3, minimum=max(1, pool_min))
         male_emojis = _csv_env("MALE_GROUP_EMOJIS", "🔭,💫")
         female_emojis = _csv_env("FEMALE_GROUP_EMOJIS", "📡")
         overlap = set(male_emojis) & set(female_emojis)
@@ -91,6 +92,7 @@ class Settings:
             echo_messages=_bool_env("ECHO_MESSAGES"),
             timezone=timezone_name,
             retention_days=_int_env("RETENTION_DAYS", 180, minimum=0),
+            media_retention_days=_int_env("MEDIA_RETENTION_DAYS", 0, minimum=0),
             mention_batch_limit=_int_env("MENTION_BATCH_LIMIT", 5, minimum=1, maximum=20),
             mention_notifications_enabled=_bool_env("MENTION_NOTIFICATIONS_ENABLED", False),
             male_group_emojis=male_emojis,

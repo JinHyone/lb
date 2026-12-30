@@ -1,6 +1,8 @@
 """Compact PNG reports, with expiring unguessable URLs."""
 import asyncio, io, os, secrets, time, logging, json
 from functools import lru_cache
+from collections import OrderedDict
+import hashlib
 from PIL import Image, ImageDraw, ImageFont
 from .config import settings
 NAVY='#172B40'; GRAY='#64748B'; GREEN='#15803D'; BG='#F1F5F9'
@@ -87,6 +89,35 @@ def render(p):
 def cached_render(serialized):
     return render(json.loads(serialized))
 
+# Public URL tokens stay unguessable and expire even on a cache hit.
+_recent_reports = OrderedDict()
+
+
+def report_bytes(token):
+    entry = _recent_reports.get(token)
+    if entry and entry[0] > time.time():
+        return entry[2]
+    _recent_reports.pop(token, None)
+    return None
+
+
+async def publish_report(data, connect):
+    digest = hashlib.sha256(data).digest()
+    now = int(time.time())
+    for token, (expires, saved, _) in _recent_reports.items():
+        if saved == digest and expires > now + 3600:
+            return token
+    token = secrets.token_urlsafe(32)
+    async with connect() as db:
+        await db.execute('INSERT INTO report_images(token,image_data,expires_at) VALUES(?,?,?)',
+                         (token, data, now+86400))
+    if len(data) <= 512*1024:
+        _recent_reports[token] = (now+86400, digest, data)
+        while len(_recent_reports) > 16:
+            _recent_reports.popitem(last=False)
+    return token
+
+
 def payload(kind,*args,**kw): return dict(kind=kind,args=args,**kw)
 async def message(p):
     from .database import db_connect
@@ -94,10 +125,8 @@ async def message(p):
     base=settings.public_base_url or os.getenv('RENDER_EXTERNAL_URL','').rstrip('/')
     try:
         if not base.startswith('https://'): raise ValueError('HTTPS PUBLIC_BASE_URL required')
-        data=await asyncio.to_thread(cached_render,json.dumps(p,ensure_ascii=False,sort_keys=True)); token=secrets.token_urlsafe(32)
-        async with db_connect() as db:
-            await db.execute('DELETE FROM report_images WHERE expires_at<=?',(int(time.time()),))
-            await db.execute('INSERT INTO report_images(token,image_data,expires_at) VALUES(?,?,?)',(token,data,int(time.time())+86400))
+        data=await asyncio.to_thread(cached_render,json.dumps(p,ensure_ascii=False,sort_keys=True))
+        token = await publish_report(data, db_connect)
         url=f'{base}/report-images/{token}'; return ImageMessage(original_content_url=url,preview_image_url=url)
     except Exception:
         logging.getLogger(__name__).exception('Report image failed')

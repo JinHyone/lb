@@ -104,17 +104,34 @@ async def user_messages(request: Request, user_id: str = Query(min_length=1, max
 
 @router.get('/message-media/{message_id}')
 @router.get('/message-image/{message_id}')
-async def message_image(request: Request, message_id: int):
+async def message_image(request: Request, message_id: int, direct: bool=False):
     authorize(request)
     if not 0 < message_id <= 9223372036854775807:
         raise HTTPException(404, '이미지 없음')
     async with db_connect() as db:
-        row = await db.conn.fetchrow("""SELECT content_type,data FROM message_media
-            WHERE message_id=$1 AND status='ready'""", message_id)
+        row = await db.conn.fetchrow("""SELECT mm.content_type,coalesce(mm.data,a.data) AS data,a.object_key,o.store_id FROM message_media mm
+            LEFT JOIN media_assets a ON a.hash=mm.asset_hash
+            LEFT JOIN media_objects o ON o.object_key=a.object_key
+            WHERE mm.message_id=$1 AND mm.status='ready'""", message_id)
     from .chat_media import MEDIA_MIME_TYPES
-    if not row or row['content_type'] not in MEDIA_MIME_TYPES or row['data'] is None:
-        raise HTTPException(404, '이미지 없음')
-    return Response(content=bytes(row['data']), media_type=row['content_type'],
+    if not row or row['content_type'] not in MEDIA_MIME_TYPES:
+        raise HTTPException(404, '미디어 없음')
+    data = row['data']
+    if data is None and row.get('object_key'):
+        from .object_store import store
+        try:
+            client = await asyncio.to_thread(store)
+            if client is None or row['store_id'] != client.id:
+                raise RuntimeError()
+            if direct:
+                return {'url': client.url(row['object_key']), 'type': row['content_type'],
+                        'download': client.url(row['object_key'], download=True)}
+            data = await asyncio.to_thread(client.read, row['object_key'])
+        except Exception:
+            raise HTTPException(503, '미디어 저장소에 연결할 수 없습니다.') from None
+    if data is None:
+        raise HTTPException(404, '미디어 없음')
+    return Response(content=bytes(data), media_type=row['content_type'],
                     headers={'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff'})
 
 @router.get('/settings')
@@ -260,6 +277,8 @@ async def save_keyword_settings(request: Request):
         config[field]=sorted(set(words))
     async with db_connect() as db:
         await db.conn.execute("INSERT INTO bot_metadata(key,value) VALUES('keyword_analysis_settings',$1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",json.dumps(config,ensure_ascii=False))
+    from .keyword_index import notify_index
+    notify_index()
     return config
 
 @router.get('/user/account-status')
@@ -355,11 +374,17 @@ async def message_thumbnail(request: Request, message_id: int):
     from .chat_thumbnails import make_thumbnail
     async with _thumbnail_slots:
         async with db_connect() as db:
-            row = await db.conn.fetchrow("""SELECT content_type,data FROM message_media
-                WHERE message_id=$1 AND status='ready'""", message_id)
+            row = await db.conn.fetchrow("""SELECT mm.content_type,mm.asset_hash,
+                coalesce(a.thumbnail,mm.data,a.data) AS data, a.thumbnail IS NOT NULL AS cached
+                FROM message_media mm LEFT JOIN media_assets a ON a.hash=mm.asset_hash
+                WHERE mm.message_id=$1 AND mm.status='ready'""", message_id)
         if not row or row['content_type'] not in IMAGE_MIME_TYPES or row['data'] is None:
             raise HTTPException(404, '이미지 없음')
-        preview = await asyncio.to_thread(make_thumbnail, bytes(row['data']))
+        preview = bytes(row['data']) if row['cached'] else await asyncio.to_thread(make_thumbnail, bytes(row['data']))
+        if (preview and not row['cached'] and row['asset_hash'] and len(preview)<len(row['data'])):
+            async with db_connect() as db:
+                await db.conn.execute("UPDATE media_assets SET thumbnail=$1 WHERE hash=$2 AND thumbnail IS NULL",
+                                      preview, row['asset_hash'])
     if preview is None:
         raise HTTPException(415, '미리보기를 만들 수 없습니다.')
     return Response(content=preview, media_type='image/jpeg',

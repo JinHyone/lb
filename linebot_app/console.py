@@ -272,8 +272,11 @@ async def health(deep:bool=False):
                 alerts['누적·일별 합계 차이 (수동 수정 포함)']=await c.fetchval("""SELECT count(*) FROM user_message_stats FULL JOIN
                   (SELECT user_id,sum(message_count) n FROM daily_user_message_stats GROUP BY user_id) d USING(user_id)
                   WHERE coalesce(total_count,0)<>coalesce(n,0)""")
+                from .line_utils import utc_now
+                cutoff = (utc_now()-timedelta(days=settings.media_retention_days)).isoformat() if settings.media_retention_days else None
                 alerts['이미지 데이터 누락']=await c.fetchval("""SELECT count(*) FROM messages m LEFT JOIN message_media mm ON mm.message_id=m.id
-                  WHERE message_type='image' AND (mm.message_id IS NULL OR (status='ready' AND mm.data IS NULL))""")
+                  WHERE message_type='image' AND ($1::text IS NULL OR m.created_at >= $1)
+                  AND (mm.message_id IS NULL OR (status='ready' AND mm.data IS NULL AND mm.asset_hash IS NULL))""",cutoff)
                 alerts['서로 다른 직급 권한이 충돌하는 사용자']=await c.fetchval("""SELECT count(DISTINCT user_id) FROM
                  (SELECT u.user_id,a.command FROM users u JOIN bot_metadata b ON b.key LIKE 'role_emoji_%' AND b.value<>'' AND strpos(u.display_name,b.value)>0
                   JOIN command_access_rules a ON a.scope='role' AND b.key='role_emoji_'||a.subject

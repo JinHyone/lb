@@ -14,7 +14,7 @@ GLOBAL_KEYWORD_CHAT = "__global__"
 async def reaction_items(db, keyword):
     """Prefer the global entry; otherwise use the latest legacy registration."""
     return await (await db.execute(
-        """SELECT * FROM keyword_reaction_items WHERE keyword=? AND chat_id=(
+        """SELECT item_type,text_content,sticker_package_id,sticker_id,media_key FROM keyword_reaction_items WHERE keyword=? AND chat_id=(
              SELECT chat_id FROM keyword_reactions WHERE keyword=?
              ORDER BY (chat_id=?) DESC, updated_at DESC, chat_id LIMIT 1
            ) ORDER BY position LIMIT 5""", (keyword, keyword, GLOBAL_KEYWORD_CHAT)
@@ -130,16 +130,14 @@ async def consume_setup(request, message, chat_id, user_id, *, permitted):
                    ON CONFLICT(chat_id,keyword) DO UPDATE SET updated_at=excluded.updated_at""",
                 GLOBAL_KEYWORD_CHAT, keyword, iso_now())
             await db.conn.execute("DELETE FROM keyword_reaction_items WHERE chat_id=$1 AND keyword=$2", GLOBAL_KEYWORD_CHAT, keyword)
-            rows = await db.conn.fetch(
-                "SELECT * FROM keyword_setup_items WHERE chat_id=$1 AND admin_user_id=$2 ORDER BY position",
-                chat_id, user_id)
-            for row in rows:
-                await db.conn.execute(
-                    """INSERT INTO keyword_reaction_items(media_key,chat_id,keyword,position,item_type,text_content,
-                       sticker_package_id,sticker_id,image_data,content_type) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)""",
-                    secrets.token_urlsafe(32) if row["item_type"] == "image" else None,
-                    GLOBAL_KEYWORD_CHAT, keyword, row["position"], row["item_type"], row["text_content"],
-                    row["sticker_package_id"], row["sticker_id"], row["image_data"], row["content_type"])
+            await db.conn.execute(
+                """INSERT INTO keyword_reaction_items(media_key,chat_id,keyword,position,item_type,text_content,
+                   sticker_package_id,sticker_id,image_data,content_type)
+                   SELECT CASE WHEN item_type='image' THEN ($5::text[])[position] END,
+                       $3,$4,position,item_type,text_content,sticker_package_id,sticker_id,image_data,content_type
+                   FROM keyword_setup_items WHERE chat_id=$1 AND admin_user_id=$2""",
+                chat_id, user_id, GLOBAL_KEYWORD_CHAT, keyword,
+                [secrets.token_urlsafe(32) for _ in range(expected)])
             await db.conn.execute("DELETE FROM keyword_setup_items WHERE chat_id=$1 AND admin_user_id=$2", chat_id, user_id)
             await db.conn.execute("DELETE FROM keyword_setup_sessions WHERE chat_id=$1 AND admin_user_id=$2", chat_id, user_id)
     return f"키워드 '{keyword}'에 반응 {count}개를 등록했어요. 모든 방에 적용돼요."

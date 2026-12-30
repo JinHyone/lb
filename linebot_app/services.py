@@ -19,154 +19,36 @@ from fastapi import HTTPException
 
 
 
-async def _increment_message_stats(db, message_id: int, user_id: str, created_at: str):
-    # PostgreSQL DATE 컬럼에는 ISO 문자열이 아닌 datetime.date 객체를 전달한다.
-    local_date = datetime.fromisoformat(created_at.replace("Z", "+00:00")).astimezone(
-        ZoneInfo(settings.timezone)
-    ).date()
-    inserted = await db.execute(
-        "INSERT INTO counted_messages(message_id,user_id,local_date) VALUES(?,?,?) ON CONFLICT(message_id) DO NOTHING RETURNING message_id",
-        (message_id, user_id, local_date),
-    )
-    if not await inserted.fetchone():
-        return
-    await db.execute(
-        """INSERT INTO user_message_stats(user_id,total_count) VALUES(?,1)
-           ON CONFLICT(user_id) DO UPDATE SET total_count=user_message_stats.total_count+1""",
-        (user_id,),
-    )
-    await db.execute(
-        """INSERT INTO daily_user_message_stats(user_id,activity_date,message_count) VALUES(?,?,1)
-           ON CONFLICT(user_id,activity_date) DO UPDATE
-           SET message_count=daily_user_message_stats.message_count+1""",
-        (user_id, local_date),
-    )
-
-
 async def record_event(
     event_id, user_id, chat_id, message_type, message_text, targets, unresolved,
     line_message_id=None, quoted_message_id=None, all_mentioned=False,
 ):
-    """Store a message and create notifications for personal mentions, replies and @all."""
+    """One autocommitted statement covers dedupe, stats, mentions and media."""
     now = iso_now()
+    day = datetime.fromisoformat(now).astimezone(ZoneInfo(settings.timezone)).date()
+    keyword = (message_text or "").strip()
+    mentions = bool(settings.mention_notifications_enabled and message_type == "text"
+                    and user_id and message_text and (targets or unresolved or quoted_message_id or all_mentioned))
     async with db_connect() as db:
-        await db.execute("BEGIN")
-        try:
-            if line_message_id:
-                from .unsend import lock_message
-                await lock_message(db, chat_id, line_message_id)
-                unsent = await (await db.execute(
-                    "SELECT 1 FROM unsent_messages WHERE chat_id=? AND line_message_id=?",
-                    (chat_id, str(line_message_id)),
-                )).fetchone()
-                if unsent:
-                    await db.rollback()
-                    return None
-            if event_id:
-                cur = await db.execute(
-                    "INSERT OR IGNORE INTO processed_events(event_id, processed_at) VALUES (?, ?)",
-                    (event_id, now),
-                )
-                if cur.rowcount == 0:
-                    await db.rollback()
-                    return None
-            if line_message_id:
-                claim = await db.execute(
-                    "INSERT INTO processed_message_ids(message_id) VALUES(?) ON CONFLICT DO NOTHING RETURNING message_id",
-                    (str(line_message_id),),
-                )
-                if not await claim.fetchone():
-                    await db.rollback()
-                    return None
-            is_new = False
-            if user_id:
-                cur = await db.execute("SELECT 1 FROM users WHERE user_id=?", (user_id,))
-                is_new = await cur.fetchone() is None
-                await db.execute(
-                    """INSERT INTO users(user_id, first_seen, last_seen, message_count)
-                       VALUES (?, ?, ?, 1)
-                       ON CONFLICT(user_id) DO UPDATE SET
-                         last_seen=excluded.last_seen,
-                         message_count=users.message_count+1""",
-                    (user_id, now, now),
-                )
-            message_row = await (await db.execute(
-                """INSERT INTO messages(event_id,line_message_id,user_id,chat_id,message_type,message_text,created_at)
-                   VALUES(?,?,?,?,?,?,?) RETURNING id""",
-                (event_id, line_message_id, user_id, chat_id, message_type, message_text, now),
-            )).fetchone()
-            if message_type in ("image", "video", "audio") and line_message_id:
-                await db.execute("INSERT INTO message_media(message_id) VALUES(?)", (message_row["id"],))
-            if user_id and is_countable_message(message_type, message_text):
-                main_room = await (await db.execute(
-                    "SELECT value FROM bot_metadata WHERE key=?", ("main_stats_room",)
-                )).fetchone()
-                if main_room and main_room["value"] == chat_id:
-                    await _increment_message_stats(db, message_row["id"], user_id, now)
-            if settings.mention_notifications_enabled and message_type == "text" and user_id and message_text:
-                # 개인 멘션
-                for target_id in targets:
-                    if target_id == user_id:
-                        continue
-                    await db.execute(
-                        """INSERT INTO mentions(event_id,chat_id,sender_id,target_id,notification_type,original_text,created_at,status)
-                           VALUES(?,?,?,?, 'mention', ?,?,'pending')""",
-                        (event_id, chat_id, user_id, target_id, message_text, now),
-                    )
-
-                # 답장: 인용된 LINE 메시지 ID로 원 작성자를 찾아 알림을 만든다.
-                if quoted_message_id:
-                    quoted = await (await db.execute(
-                        "SELECT user_id FROM messages WHERE chat_id=? AND line_message_id=? LIMIT 1",
-                        (chat_id, str(quoted_message_id)),
-                    )).fetchone()
-                    reply_target = quoted["user_id"] if quoted else None
-                    if reply_target and reply_target != user_id and reply_target not in targets:
-                        await db.execute(
-                            """INSERT INTO mentions(event_id,chat_id,sender_id,target_id,notification_type,original_text,created_at,status)
-                               VALUES(?,?,?,?, 'reply', ?,?,'pending')""",
-                            (event_id, chat_id, user_id, reply_target, message_text, now),
-                        )
-
-                # @all은 이 대화방에서 이전에 메시지를 보낸 사용자 각각에게 알림을 만든다.
-                # LINE은 전체 참여자 명단을 항상 제공하지 않으므로, 봇이 관측한 참여자만 대상이 된다.
-                if all_mentioned:
-                    participants = await (await db.execute(
-                        "SELECT DISTINCT user_id FROM messages WHERE chat_id=? AND user_id IS NOT NULL",
-                        (chat_id,),
-                    )).fetchall()
-                    already_notified = set(targets)
-                    if quoted_message_id:
-                        # 위에서 답장 알림이 만들어졌더라도 @all은 중복 알림을 피한다.
-                        quoted = await (await db.execute(
-                            "SELECT user_id FROM messages WHERE chat_id=? AND line_message_id=? LIMIT 1",
-                            (chat_id, str(quoted_message_id)),
-                        )).fetchone()
-                        if quoted and quoted["user_id"]:
-                            already_notified.add(quoted["user_id"])
-                    for participant in participants:
-                        target_id = participant["user_id"]
-                        if target_id == user_id or target_id in already_notified:
-                            continue
-                        await db.execute(
-                            """INSERT INTO mentions(event_id,chat_id,sender_id,target_id,notification_type,original_text,created_at,status)
-                               VALUES(?,?,?,?, 'all_mention', ?,?,'pending')""",
-                            (event_id, chat_id, user_id, target_id, message_text, now),
-                        )
-                if unresolved:
-                    await db.execute(
-                        """INSERT INTO mentions(event_id,chat_id,sender_id,target_id,notification_type,original_text,created_at,status)
-                           VALUES(?,?,?,NULL,'unresolved',?,?,'unresolved')""",
-                        (event_id, chat_id, user_id, message_text, now),
-                    )
-            await db.commit()
-            if message_type in ("image", "video", "audio") and line_message_id:
-                from .chat_media import notify_media_available
-                notify_media_available()
-            return {"is_new_user": is_new, "created_at": now}
-        except BaseException:
-            await db.rollback()
-            raise
+        row = await db.conn.fetchrow(
+            "SELECT * FROM bot_ingest_v19($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",
+            event_id or None, str(line_message_id) if line_message_id else None,
+            user_id or None, chat_id, message_type, message_text, now, day,
+            is_countable_message(message_type, message_text),
+            # Empty sentinel lets PostgreSQL reuse the original body for exact matches.
+            ("" if keyword == message_text else keyword) if keyword and not keyword.startswith("/") else None,
+            list(targets) if mentions else None,
+            str(quoted_message_id) if quoted_message_id else None,
+            bool(all_mentioned), bool(unresolved))
+    if row is None:
+        return None
+    if message_type in ("image", "video", "audio") and line_message_id:
+        from .chat_media import notify_media_available
+        notify_media_available()
+    if message_type == "text" and row["is_main"]:
+        from .keyword_index import notify_index
+        notify_index()
+    return dict(row, created_at=now)
 
 
 async def record_membership_event(event_id: str | None, chat_id: str, user_id: str,
@@ -184,6 +66,9 @@ async def record_membership_event(event_id: str | None, chat_id: str, user_id: s
             (event_id, chat_id, user_id, event_type, occurred_at, chat_name),
         )
         await db.commit()
+    if cursor.rowcount > 0 and event_type == "left":
+        from .account_status import notify_account_check
+        notify_account_check()
     return cursor.rowcount > 0
 
 
@@ -277,7 +162,7 @@ async def finish_claim(mention_ids, token, delivered: bool):
         await db.commit()
 
 
-async def statistics(chat_id: str | None = None, day_offset: int = 0, member_ids=None):
+async def statistics(chat_id: str | None = None, day_offset: int = 0, member_ids=None, *, include_top=True):
     """본방에서 누적 집계한 통계 테이블만 조회한다."""
     local_today = datetime.now(ZoneInfo(settings.timezone)).date()
     selected_date = local_today - timedelta(days=day_offset)
@@ -293,7 +178,7 @@ async def statistics(chat_id: str | None = None, day_offset: int = 0, member_ids
             """SELECT user_id, message_count AS count FROM daily_user_message_stats
                WHERE activity_date=? AND message_count>0 AND (?::text[] IS NULL OR user_id=ANY(?::text[])) ORDER BY message_count DESC, user_id""",
             (selected_date,member_ids,member_ids),
-        )).fetchall()
+        )).fetchall() if include_top else []
     return {"total": aggregate["total"], "day_count": aggregate["day_count"],
             "users": aggregate["users"], "top": top, "date": selected_date.isoformat(),
             "day_offset": day_offset}
@@ -325,13 +210,13 @@ async def set_main_stats_room(chat_id: str | None):
                      INSERT INTO counted_messages(message_id,user_id,local_date)
                      SELECT id,user_id,((created_at::timestamptz AT TIME ZONE ?)::date)
                      FROM messages
-                     WHERE chat_id=? AND user_id IS NOT NULL AND message_type='text'
-                       AND message_text IS NOT NULL
+                     WHERE chat_id=? AND user_id IS NOT NULL AND message_type='text' AND counted IS NOT TRUE
+                       AND coalesce(report_countable, (message_text IS NOT NULL
                        AND btrim(message_text)<>''
                        AND left(btrim(message_text),1)<>'/'
                        AND regexp_replace(btrim(message_text),'[[:space:][:punct:]]','','g')<>''
                        AND regexp_replace(btrim(message_text),'[[:space:][:punct:]]','','g')
-                           !~ '^(ㅋ+|ㅎ+|ㅠ+|ㅜ+|ㅡ+|ㅇㅇ+|ㄴㄴ+|ㅇㅋ+|ㄱㄱ+|ㅊㅋ+|ㄴㅇㅅ+)$'
+                           !~ '^(ㅋ+|ㅎ+|ㅠ+|ㅜ+|ㅡ+|ㅇㅇ+|ㄴㄴ+|ㅇㅋ+|ㄱㄱ+|ㅊㅋ+|ㄴㅇㅅ+)$'))
                      ON CONFLICT(message_id) DO NOTHING
                      RETURNING user_id,local_date
                    ), totals AS (
@@ -357,10 +242,12 @@ async def set_main_stats_room(chat_id: str | None):
                     ("main_stats_initialized", "true"),
                 )
             row = await (await db.execute(
-                "SELECT COUNT(*) AS n FROM counted_messages cm JOIN messages m ON m.id=cm.message_id WHERE m.chat_id=?",
+                "SELECT COUNT(*) AS n FROM messages m WHERE m.chat_id=? AND (m.counted OR EXISTS(SELECT 1 FROM counted_messages cm WHERE cm.message_id=m.id))",
                 (chat_id,),
             )).fetchone()
             await db.commit()
+            from .keyword_index import notify_index
+            notify_index()
             return int(row["n"] or 0)
         except Exception:
             await db.rollback()
@@ -471,15 +358,26 @@ async def low_activity_users(chat_id: str, day_offset: int = 0, member_ids=None)
 
 async def cleanup_old_data():
     """Apply retention to message text and delivered mention records; 0 disables cleanup."""
-    if settings.retention_days <= 0:
-        return
-    cutoff = (utc_now() - timedelta(days=settings.retention_days)).isoformat()
+    now = utc_now()
     async with db_connect() as db:
-        # Keep aggregate user counts, but delete detailed message history after retention.
-        await db.execute("DELETE FROM messages WHERE created_at < ?", (cutoff,))
-        await db.execute("DELETE FROM mentions WHERE created_at < ? AND status IN ('delivered','unresolved')", (cutoff,))
-        # Keep identifiers permanently: deleting them allows old webhook replays to inflate XP.
-        await db.commit()
+        async with db.conn.transaction():
+            if settings.retention_days > 0:
+                cutoff = (now - timedelta(days=settings.retention_days)).isoformat()
+                # Keep aggregate counts and replay identifiers.
+                await db.execute("DELETE FROM messages WHERE created_at < ?", (cutoff,))
+                await db.execute("DELETE FROM mentions WHERE created_at < ? AND status IN ('delivered','unresolved')", (cutoff,))
+            if settings.media_retention_days > 0:
+                cutoff = (now - timedelta(days=settings.media_retention_days)).isoformat()
+                await db.execute("""DELETE FROM message_media mm USING messages m
+                    WHERE mm.message_id=m.id AND m.created_at < ?""", (cutoff,))
+            await db.execute("""DELETE FROM media_assets a WHERE NOT EXISTS
+                (SELECT 1 FROM message_media mm WHERE mm.asset_hash=a.hash)""")
+            await db.execute("DELETE FROM report_images WHERE expires_at <= ?", (int(now.timestamp()),))
+            index_cutoff = now.astimezone(ZoneInfo(settings.timezone)).date() - timedelta(days=59)
+            await db.execute("DELETE FROM keyword_index_daily WHERE day < ?", (index_cutoff,))
+            await db.execute("DELETE FROM keyword_index_done WHERE day < ?", (index_cutoff,))
+    from .object_store import collect_objects
+    await collect_objects()
 
 
 
@@ -521,18 +419,28 @@ async def selected_user(chat, caller, number):
 
 log = logging.getLogger(__name__)
 REFRESH_SECONDS = 3600
+_group_names = {}
+
+
+def _cache_name(key, value):
+    if len(_group_names) >= 512 and key not in _group_names:
+        _group_names.pop(next(iter(_group_names)))
+    _group_names[key] = value
 
 
 async def group_name_for(chat_id, api, *, force=False, fallback=None):
     if not chat_id or not chat_id.startswith('group:'):
         return fallback
     key = f'group_name:{chat_id}'
-    cached = {}
+    cached = _group_names.get(key, {})
+    if not force and time.time() - cached.get('checked_at', 0) < REFRESH_SECONDS:
+        return cached.get('name') or fallback
     try:
         async with db_connect() as db:
             row = await (await db.execute('SELECT value FROM bot_metadata WHERE key=?', (key,))).fetchone()
         if row:
             cached = json.loads(row['value'])
+            _cache_name(key, cached)
         if not force and time.time() - cached.get('checked_at', 0) < REFRESH_SECONDS:
             return cached.get('name') or fallback
         name = cached.get('name')
@@ -545,7 +453,7 @@ async def group_name_for(chat_id, api, *, force=False, fallback=None):
             log.info('그룹 이름 조회 실패: 기존 이름 유지')
         async with db_connect() as db:
             await db.execute('INSERT INTO bot_metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', (key, json.dumps({'name': name, 'checked_at': time.time()}, ensure_ascii=False)))
-            await db.commit()
+        _cache_name(key, {'name': name, 'checked_at': time.time()})
         return name or fallback
     except Exception:
         log.exception('그룹 이름 캐시 처리 실패')

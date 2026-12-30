@@ -35,27 +35,8 @@ def cleanup_expired_exports() -> None:
 
 
 async def export_database_to_json(output_path: Path) -> None:
-    if database.db_pool is None:
-        raise RuntimeError("데이터베이스 풀이 아직 초기화되지 않았습니다.")
-    async with database.db_pool.acquire() as conn:
-        table_rows = await conn.fetch("""
-            SELECT tablename FROM pg_tables
-            WHERE schemaname = 'public' AND tablename NOT LIKE 'pg_%'
-            ORDER BY tablename
-        """)
-        result = {
-            "exported_at": datetime.now(ZoneInfo(settings.timezone)).isoformat(),
-            "database": "PostgreSQL",
-            "tables": {},
-        }
-        for item in table_rows:
-            table_name = item["tablename"]
-            safe_name = table_name.replace('"', '""')
-            rows = await conn.fetch(f'SELECT * FROM "{safe_name}"')
-            result["tables"][table_name] = [dict(row) for row in rows]
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    with output_path.open("w", encoding="utf-8") as file:
-        json.dump(result, file, ensure_ascii=False, indent=2, default=str)
+    await stream_database_export(output_path)
 
 
 async def create_database_export() -> str:
@@ -111,11 +92,13 @@ async def stream_database_export(output_path: Path) -> None:
                     batch = []
                     first = True
                     def write_batch(values, is_first):
-                        text = ",".join(json.dumps(dict(row), ensure_ascii=False, default=str) for row in values)
+                        text = ",".join(json.dumps(dict(row), ensure_ascii=False, default=str, separators=(",",":")) for row in values)
                         file.write(("" if is_first else ",") + text)
-                    async for row in conn.cursor(f'SELECT * FROM "{quoted}"', prefetch=10):
+                    binary = name in {'message_media','media_assets','keyword_setup_items','keyword_reaction_items','report_images','console_backups'}
+                    batch_size = 1 if binary else 200
+                    async for row in conn.cursor(f'SELECT * FROM "{quoted}"', prefetch=batch_size):
                         batch.append(row)
-                        if len(batch) == 10:
+                        if len(batch) == batch_size:
                             await asyncio.to_thread(write_batch, batch, first)
                             first = False
                             batch = []

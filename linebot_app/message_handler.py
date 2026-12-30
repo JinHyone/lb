@@ -201,18 +201,19 @@ async def format_stats(title, stats, source_type=None, chat_raw_id=None, api=Non
 
 
 async def display_name_for(
-    source_type: str, chat_raw_id: str | None, user_id: str | None, api, *, force_refresh: bool = False
+    source_type: str, chat_raw_id: str | None, user_id: str | None, api, *, force_refresh: bool = False, cached=None
 ):
     """Return the current LINE display name, optionally bypassing the local cache."""
     if not user_id:
         return None
 
     # Profile requests are comparatively slow and rate-limited; reuse a fresh DB value.
-    async with db_connect() as db:
-        cached = await (await db.execute(
-            "SELECT display_name, display_name_updated_at FROM users WHERE user_id=?",
-            (user_id,),
-        )).fetchone()
+    if cached is None:
+        async with db_connect() as db:
+            cached = await (await db.execute(
+                "SELECT display_name, display_name_updated_at FROM users WHERE user_id=?",
+                (user_id,),
+            )).fetchone()
     if not force_refresh and cached and cached["display_name"] and cached["display_name_updated_at"]:
         try:
             updated_at = datetime.fromisoformat(cached["display_name_updated_at"])
@@ -248,8 +249,6 @@ async def handle_message(request: Request, event, api):
     if not chat_id:
         log.info("대화방 식별 정보가 없어 이벤트를 건너뜁니다.")
         return
-    if source_type == "group":
-        await group_name_for(chat_id, api)
     message_type = field(message, "type", default="unknown")
     text = field(message, "text") if message_type == "text" else None
     event_id = field(event, "webhook_event_id", "webhookEventId")
@@ -268,80 +267,86 @@ async def handle_message(request: Request, event, api):
         raise HTTPException(status_code=500, detail="이벤트 저장 중 오류가 발생했습니다.")
     if result is None:
         return
+    if source_type == "group":
+        await group_name_for(chat_id, api)
     stripped = normalize_command(text) if text else ""
     reply_parts: list[str] = []
     claim = None
     raw_chat_id = field(source, "group_id", "groupId", "room_id", "roomId")
     sender_display_name = await display_name_for(
-        source_type, raw_chat_id, user_id, api
+        source_type, raw_chat_id, user_id, api, cached=result
     ) if user_id else None
-    from linebot_app.permissions import load_role_emojis
-    async with db_connect() as db:
-        role_emojis = await load_role_emojis(db)
-    from linebot_app.permissions import identity_for, parse_role_permissions, load_access
+    has_keyword = result["has_keyword"]
     parsed = parse_command(stripped)
-    command = parsed.name
-    async with db_connect() as db:
-        permission_row = await (await db.execute(
-            "SELECT value FROM bot_metadata WHERE key=?", ("role_permissions",)
-        )).fetchone()
-    role_permissions = parse_role_permissions(permission_row[0] if permission_row else None)
-    identity = identity_for(user_id, sender_display_name, role_emojis, role_permissions, ADMIN_USER_IDS)
-    matched_roles = identity["roles"]
-    owner_role = "방장" in matched_roles
-    manager_role = "관리자" in matched_roles
-    elevated_admin = identity["admin"]
-    permission_manager = identity["permission_manager"]
-    command_permissions = identity["granted"]
-    async with db_connect() as db:
-        access_rules = await load_access(db, matched_roles, user_id)
+    if parsed.name or stripped.startswith("/") or result["setup_pending"]:
+        from linebot_app.permissions import load_role_emojis
+        async with db_connect() as db:
+            role_emojis = await load_role_emojis(db)
+        from linebot_app.permissions import identity_for, parse_role_permissions, load_access
+        command = parsed.name
+        async with db_connect() as db:
+            permission_row = await (await db.execute(
+                "SELECT value FROM bot_metadata WHERE key=?", ("role_permissions",)
+            )).fetchone()
+        role_permissions = parse_role_permissions(permission_row[0] if permission_row else None)
+        identity = identity_for(user_id, sender_display_name, role_emojis, role_permissions, ADMIN_USER_IDS)
+        matched_roles = identity["roles"]
+        owner_role = "방장" in matched_roles
+        manager_role = "관리자" in matched_roles
+        elevated_admin = identity["admin"]
+        permission_manager = identity["permission_manager"]
+        command_permissions = identity["granted"]
+        async with db_connect() as db:
+            access_rules = await load_access(db, matched_roles, user_id)
 
-    # Setup messages are bound to the initiating user and room, and permission is rechecked.
-    from linebot_app.command_registry import allowed
-    if user_id and (not text or not stripped.startswith("/")) and allowed(
-        "keyword_settings", admin=elevated_admin, granted=command_permissions, access=access_rules
-    ):
-        from linebot_app.keyword_reactions import consume_setup
-        setup_reply = await consume_setup(request, message, chat_id, user_id, permitted=True)
-        if setup_reply:
-            await send_response(api, event, text_parts=[setup_reply], suppress_errors=True,
-                                chat_id=chat_id, event_id=event_id)
+        # Setup messages are bound to the initiating user and room, and permission is rechecked.
+        from linebot_app.command_registry import allowed
+        if result["setup_pending"] and user_id and (not text or not stripped.startswith("/")) and allowed(
+            "keyword_settings", admin=elevated_admin, granted=command_permissions, access=access_rules
+        ):
+            from linebot_app.keyword_reactions import consume_setup
+            setup_reply = await consume_setup(request, message, chat_id, user_id, permitted=True)
+            if setup_reply:
+                await send_response(api, event, text_parts=[setup_reply], suppress_errors=True,
+                                    chat_id=chat_id, event_id=event_id)
+                return
+
+        if message_type != "text" or not text:
+            return
+
+        context = CommandContext(
+            api=api,
+            event=event,
+            source=source,
+            source_type=source_type,
+            raw_chat_id=raw_chat_id,
+            chat_id=chat_id,
+            user_id=user_id,
+            stripped=stripped,
+            targets=targets,
+            parsed=parsed,
+            sender_display_name=sender_display_name,
+            elevated_admin=elevated_admin,
+            command_permissions=command_permissions,
+            role_permissions=role_permissions,
+            owner_role=owner_role,
+            manager_role=manager_role,
+            permission_manager=permission_manager,
+            role_emojis=role_emojis,
+            reply_parts=reply_parts,
+            claim=claim,
+            access_rules=access_rules,
+        )
+        result = await execute_command(context)
+        claim = result.claim
+        if result.messages:
+            await send_response(api, event, result.messages, claim=claim,
+                                suppress_errors=result.suppress_errors, chat_id=chat_id, event_id=event_id)
             return
 
     if message_type != "text" or not text:
         return
-
-    context = CommandContext(
-        api=api,
-        event=event,
-        source=source,
-        source_type=source_type,
-        raw_chat_id=raw_chat_id,
-        chat_id=chat_id,
-        user_id=user_id,
-        stripped=stripped,
-        targets=targets,
-        parsed=parsed,
-        sender_display_name=sender_display_name,
-        elevated_admin=elevated_admin,
-        command_permissions=command_permissions,
-        role_permissions=role_permissions,
-        owner_role=owner_role,
-        manager_role=manager_role,
-        permission_manager=permission_manager,
-        role_emojis=role_emojis,
-        reply_parts=reply_parts,
-        claim=claim,
-        access_rules=access_rules,
-    )
-    result = await execute_command(context)
-    claim = result.claim
-    if result.messages:
-        await send_response(api, event, result.messages, claim=claim,
-                            suppress_errors=result.suppress_errors, chat_id=chat_id, event_id=event_id)
-        return
-
-    if not stripped.startswith("/"):
+    if has_keyword and not stripped.startswith("/"):
         from linebot_app.keyword_reactions import reaction_items
         async with db_connect() as db:
             items = await reaction_items(db, stripped)

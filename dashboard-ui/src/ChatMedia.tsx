@@ -27,7 +27,7 @@ export function MediaViewer({items, index, move, close}:{items:Message[];index:n
   const dialog=useRef<HTMLDialogElement>(null)
   const item=items[index]
   const [url,setUrl]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false)
-  const [extension,setExtension]=useState('')
+  const [extension,setExtension]=useState(''),[download,setDownload]=useState('')
   useEffect(()=>{
     const el=dialog.current
     el?.showModal()
@@ -37,9 +37,11 @@ export function MediaViewer({items, index, move, close}:{items:Message[];index:n
     if(!item)return
     const controller=new AbortController()
     let objectUrl=''
-    setUrl('');setError('');setBusy(true)
-    request<Blob>('/api/dashboard/message-media/'+encodeURIComponent(item.id),{signal:controller.signal})
-      .then(blob=>{if(!controller.signal.aborted){objectUrl=URL.createObjectURL(blob);setUrl(objectUrl);setExtension(({'image/jpeg':'jpg','image/png':'png','image/gif':'gif','image/webp':'webp','image/bmp':'bmp','image/tiff':'tiff','image/avif':'avif','image/heic':'heic','image/heif':'heif','video/mp4':'mp4','audio/mp4':'m4a','audio/x-m4a':'m4a','audio/mpeg':'mp3','audio/wav':'wav','audio/ogg':'ogg','audio/flac':'flac','audio/aac':'aac'} as Record<string,string>)[blob.type]||'bin')}})
+    setUrl('');setDownload('');setError('');setBusy(true)
+    request<Blob|{url:string;type:string;download:string}>('/api/dashboard/message-media/'+encodeURIComponent(item.id)+'?direct=true',{signal:controller.signal})
+      .then(blob=>{if(!controller.signal.aborted){if(blob instanceof Blob){objectUrl=URL.createObjectURL(blob);setUrl(objectUrl)}
+        else {setUrl(blob.url);setDownload(blob.download)}
+        setExtension(({'image/jpeg':'jpg','image/png':'png','image/gif':'gif','image/webp':'webp','image/bmp':'bmp','image/tiff':'tiff','image/avif':'avif','image/heic':'heic','image/heif':'heif','video/mp4':'mp4','audio/mp4':'m4a','audio/x-m4a':'m4a','audio/mpeg':'mp3','audio/wav':'wav','audio/ogg':'ogg','audio/flac':'flac','audio/aac':'aac'} as Record<string,string>)[blob.type]||'bin')}})
       .catch(e=>{if(!controller.signal.aborted)setError(e.message)})
       .finally(()=>{if(!controller.signal.aborted)setBusy(false)})
     return ()=>{controller.abort();if(objectUrl)URL.revokeObjectURL(objectUrl)}
@@ -52,11 +54,11 @@ export function MediaViewer({items, index, move, close}:{items:Message[];index:n
       <button onClick={close} aria-label="미디어 닫기"><X size={19}/></button></header>
     <div className="media-stage">
       {busy?<Loading/>:error?<ErrorState message={error}/>:url ? item.message_type==='video'
-        ? <video controls playsInline src={url}/> : item.message_type==='audio'
-        ? <audio controls src={url} aria-label="채팅 음성 재생"/> : <img src={url} alt="채팅 이미지"/> : null}
+        ? <video controls playsInline preload="metadata" src={url} onError={()=>setError("재생할 수 없습니다. 다시 열어 주세요.")}/> : item.message_type==='audio'
+        ? <audio controls preload="metadata" onError={()=>setError("재생할 수 없습니다. 다시 열어 주세요.")} src={url} aria-label="채팅 음성 재생"/> : <img referrerPolicy="no-referrer" src={url} onError={()=>setError("이미지를 불러올 수 없습니다.")} alt="채팅 이미지"/> : null}
     </div>
     <footer><button disabled={index===0} onClick={()=>move(index-1)} aria-label="이전 미디어"><ChevronLeft size={17}/></button>
       <span>{index+1} / {items.length}</span><button disabled={index===items.length-1} onClick={()=>move(index+1)} aria-label="다음 미디어"><ChevronRight size={17}/></button>
-      {url&&<a className="media-download" href={url} download={'line-'+item.id+'.'+extension}><Download size={16}/> 다운로드</a>}</footer>
+      {url&&<a className="media-download" href={download||url} target="_blank" rel="noreferrer" download={'line-'+item.id+'.'+extension}><Download size={16}/> 다운로드</a>}</footer>
   </dialog>
 }

@@ -51,11 +51,24 @@ try {
     settings: { main_room_configured: true, admin_room_configured: true, weekly_enabled: false },
     system: { uptime_seconds: 123, requests: 10, errors: 0, average_ms: 5, jobs: {}, migrations: [] }
   }
+  const pixel=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')
+  data['chat/messages'].messages.push({...data['chat/messages'].messages[0],id:'2',message_type:'image',message_text:null,media_status:'ready'})
+  let opened=false
+  await page.route('https://media.example.invalid/**', async route=>{
+    assert.equal(route.request().headers()['x-admin-token'],undefined)
+    opened=true
+    await route.fulfill({body:pixel,contentType:'image/png'})
+  })
   let accessAllowed=false
   await page.route('**/api/dashboard/**', async route => {
     const url = new URL(route.request().url())
     const key = url.pathname.replace('/api/dashboard/', '')
     if (route.request().headers()['x-admin-token'] !== 'secret') return route.fulfill({ status: 403, json: { detail: '인증 실패' } })
+    if(key==='message-thumbnail/2')return route.fulfill({body:pixel,contentType:'image/png'})
+    if(key==='message-media/2'){
+      assert.equal(url.searchParams.get('direct'),'true')
+      return route.fulfill({json:{url:'https://media.example.invalid/preview',download:'https://media.example.invalid/download',type:'image/png'}})
+    }
     if (key==='ops/access' && route.request().method()==='POST') {
       accessAllowed=route.request().postDataJSON().enabled===true
       return route.fulfill({json:{ok:true}})
@@ -108,11 +121,17 @@ try {
   await page.getByLabel('테스트 선택').check()
   await page.getByText('변경 미리 보기').waitFor()
   await page.getByRole('link',{name:'개인별 관리'}).click()
-  await page.getByRole('button', { name: /테스트/ }).click()
+  await page.locator('.user-list').getByRole('button', { name: /테스트/ }).click()
   await page.getByText('활동 캘린더').click()
   await page.getByLabel('활동 월').waitFor()
   await page.getByRole('link', { name: '채팅 기록' }).last().click()
   await page.getByText('테스트 메시지').waitFor()
+  await page.getByLabel('이미지 크게 보기').click()
+  await page.getByAltText('채팅 이미지',{exact:true}).waitFor()
+  await page.waitForFunction(()=>document.querySelector('.media-stage img')?.naturalWidth===1)
+  assert.ok(opened)
+  assert.equal(await page.locator('.media-download').getAttribute('href'),'https://media.example.invalid/download')
+  await page.getByLabel('미디어 닫기').click()
   await page.getByLabel('채팅 내용 검색').fill('테스트')
   await page.getByRole('button',{name:'검색',exact:true}).click()
   await page.getByText('검색어 테스트').waitFor()
@@ -121,7 +140,7 @@ try {
   await page.getByRole('button',{name:'필터 적용'}).click()
   await page.getByText('삭제 테스트').waitFor()
   await page.getByRole('link',{name:'사용자 관리'}).click()
-  await page.getByRole('button',{name:/테스트/}).click()
+  await page.locator('.user-list').getByRole('button',{name:/테스트/}).click()
   await page.getByRole('button', { name: '정보 수정 · 경고' }).click()
   await page.getByText('본방 경고 관리').waitFor()
   for (const title of ['활동 분석', '레벨 순위', '관리 기록', '시스템 · 설정']) {
@@ -139,7 +158,7 @@ try {
   await page.getByText('12,345').waitFor()
   await page.getByRole('button',{name:'메뉴 열기'}).click()
   await page.getByRole('link',{name:'사용자 관리'}).click()
-  await page.getByRole('button',{name:/테스트/}).click()
+  await page.locator('.user-list').getByRole('button',{name:/테스트/}).click()
   await page.getByRole('button',{name:'사용자 목록'}).click()
   await page.getByLabel('사용자 검색').waitFor()
   await page.keyboard.press('Control+k')

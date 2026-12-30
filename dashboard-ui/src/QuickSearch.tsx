@@ -21,7 +21,15 @@ export function QuickSearch({ pages }: { pages: readonly Destination[] }) {
   const [index, setIndex] = useState(0)
   const [tick, setTick] = useState(0)
   useEffect(()=>{const t=setTimeout(()=>setTerm(q.trim()),250);return ()=>clearTimeout(t)},[q])
-  useEffect(()=>{const t=setInterval(()=>{if(!document.hidden)setTick(n=>n+1)},60000);return ()=>clearInterval(t)},[])
+  useEffect(()=>{
+    let last=Date.now()
+    const refresh=()=>{
+      if(!document.hidden&&Date.now()-last>=60000){last=Date.now();setTick(n=>n+1)}
+    }
+    window.addEventListener('focus',refresh)
+    document.addEventListener('visibilitychange',refresh)
+    return ()=>{window.removeEventListener('focus',refresh);document.removeEventListener('visibilitychange',refresh)}
+  },[])
   const users=useResource<{users:User[]}>(open&&term.length>=2?'users'+query({q:term}):null)
   const config=useResource<Config>(open?'ops/config':null)
   const health=useResource<{alerts:Record<string,number>}>('console/health',tick)

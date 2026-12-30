@@ -24,9 +24,22 @@ async def check_account(api, uid):
     return status
 
 
+_account_wakeup = None
+
+
+def notify_account_check():
+    if _account_wakeup is not None:
+        _account_wakeup.set()
+
+
 async def account_check_loop(api):
     """Check recently departed users at a bounded rate."""
+    global _account_wakeup
+    wakeup = asyncio.Event()
+    _account_wakeup = wakeup
     while True:
+        wakeup.clear()
+        rows = []
         try:
             async with db_connect() as db:
                 rows = await db.conn.fetch("""SELECT e.user_id FROM (
@@ -43,4 +56,11 @@ async def account_check_loop(api):
             raise
         except Exception:
             log.warning("LINE 프로필 상태 점검 실패", exc_info=True)
-        await asyncio.sleep(300)
+        # Drain a full batch promptly; otherwise wait for a departure or reconciliation.
+        if len(rows) == 10:
+            await asyncio.sleep(60)
+            continue
+        try:
+            await asyncio.wait_for(wakeup.wait(), 1800)
+        except TimeoutError:
+            pass

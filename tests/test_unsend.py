@@ -25,7 +25,10 @@ class UnsendTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('pg_advisory_xact_lock', calls[0].args[0])
         self.assertEqual(calls[0].args[1], ('group:g', 'm'))
         self.assertIn('UPDATE messages SET unsent_at', calls[2].args[0])
-        self.assertIn('DELETE FROM keyword_index_state', calls[-1].args[0])
+        self.assertIn('DELETE FROM keyword_index_daily', calls[-1].args[0])
+        self.assertIn('DELETE FROM keyword_index_done', calls[-1].args[0])
+        self.assertIn('k.user_id=a.uid', calls[-1].args[0])
+        self.assertEqual(calls[-1].args[1][1], [4])
 
     async def test_unknown_source_ignored(self):
         with patch.object(unsend, 'db_connect') as connect:
