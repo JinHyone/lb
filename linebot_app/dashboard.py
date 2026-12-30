@@ -280,3 +280,87 @@ async def check_user_account(request: Request, user_id: str):
             raise HTTPException(404,'사용자 없음')
     from .account_status import check_account
     return {"status":await check_account(request.app.state.line_api,user_id)}
+
+@router.get('/chat/rooms')
+async def chat_rooms(request: Request, q: Annotated[str, Query(max_length=100)] = ''):
+    authorize(request)
+    async with db_connect() as db:
+        main = await meta(db, 'main_stats_room')
+        result = await db.conn.fetch("""SELECT r.chat_id,r.last_id,r.last_at,n.chat_name FROM
+            (SELECT DISTINCT ON (chat_id) chat_id,id AS last_id,created_at AS last_at
+             FROM messages ORDER BY chat_id,id DESC) r
+            LEFT JOIN LATERAL (SELECT chat_name FROM membership_events WHERE chat_id=r.chat_id
+                AND nullif(chat_name,'') IS NOT NULL ORDER BY occurred_at DESC,id DESC LIMIT 1) n ON true
+            WHERE ($2::text='' OR strpos(lower(coalesce(n.chat_name,'')),lower($2))>0
+                OR strpos(lower(r.chat_id),lower($2))>0 OR (r.chat_id=$1 AND strpos('본방', $2)>0))
+            ORDER BY (r.chat_id=$1) DESC NULLS LAST,r.last_id DESC LIMIT 300""", main, q.strip())
+    return {'rooms':[dict(r, last_id=str(r['last_id']), is_main=r['chat_id']==main) for r in result],
+            'timezone':settings.timezone, 'main_room':main}
+
+
+@router.get('/chat/messages')
+async def chat_messages(request: Request,
+                        before: int | None = Query(default=None, gt=0, le=9223372036854775807),
+                        user_id: Annotated[str, Query(max_length=128)] = '',
+                        room_id: Annotated[str, Query(max_length=160)] = '',
+                        q: Annotated[str, Query(max_length=200)] = '',
+                        kind: Annotated[str, Query(max_length=40)] = '',
+                        state: Literal['normal','deleted','all'] = 'all',
+                        day: date | None = None):
+    authorize(request)
+    if day and not 1900 <= day.year <= 9998:
+        raise HTTPException(422, '날짜 범위를 확인하세요.')
+    zone = ZoneInfo(settings.timezone)
+    lower = datetime.combine(day,time.min,tzinfo=zone).astimezone(timezone.utc).isoformat() if day else None
+    upper = datetime.combine(day+timedelta(days=1),time.min,tzinfo=zone).astimezone(timezone.utc).isoformat() if day else None
+    async with db_connect() as db:
+        main = await meta(db, 'main_stats_room')
+        args = [before]
+        conditions = ['($1::bigint IS NULL OR m.id<$1)']
+        for value, predicate in (
+            (user_id or None, 'm.user_id=$%d'),
+            (room_id or None, 'm.chat_id=$%d'),
+            (q.strip() or None, "strpos(lower(coalesce(m.message_text,'')),lower($%d))>0"),
+            (kind or None, 'm.message_type=$%d'),
+            (lower, 'm.created_at>=$%d'), (upper, 'm.created_at<$%d'),
+        ):
+            if value is not None:
+                args.append(value)
+                conditions.append(predicate % len(args))
+        if state != 'all':
+            conditions.append('m.unsent_at IS '+('NOT NULL' if state=='deleted' else 'NULL'))
+        sql = """SELECT m.id,m.user_id,m.chat_id,m.message_type,m.message_text,m.created_at,m.unsent_at,
+            mm.status AS media_status,coalesce(nullif(e.alias,''),u.display_name) AS sender_name,
+            n.chat_name AS room_name
+            FROM messages m LEFT JOIN message_media mm ON mm.message_id=m.id
+            LEFT JOIN users u ON u.user_id=m.user_id LEFT JOIN admin_user_edits e ON e.user_id=m.user_id
+            LEFT JOIN LATERAL (SELECT chat_name FROM membership_events WHERE chat_id=m.chat_id
+              AND nullif(chat_name,'') IS NOT NULL ORDER BY occurred_at DESC,id DESC LIMIT 1) n ON true
+            WHERE """ + ' AND '.join(conditions) + ' ORDER BY m.id DESC LIMIT 41'
+        result = await db.conn.fetch(sql, *args)
+    return {'messages':[dict(r,id=str(r['id']),is_main=r['chat_id']==main) for r in result[:40]],
+            'next_before':str(result[39]['id']) if len(result)>40 else None}
+
+# Limit concurrent image decoding and large database reads.
+import asyncio
+_thumbnail_slots = asyncio.Semaphore(3)
+
+
+@router.get('/message-thumbnail/{message_id}')
+async def message_thumbnail(request: Request, message_id: int):
+    authorize(request)
+    if not 0 < message_id <= 9223372036854775807:
+        raise HTTPException(404, '이미지 없음')
+    from .chat_media import IMAGE_MIME_TYPES
+    from .chat_thumbnails import make_thumbnail
+    async with _thumbnail_slots:
+        async with db_connect() as db:
+            row = await db.conn.fetchrow("""SELECT content_type,data FROM message_media
+                WHERE message_id=$1 AND status='ready'""", message_id)
+        if not row or row['content_type'] not in IMAGE_MIME_TYPES or row['data'] is None:
+            raise HTTPException(404, '이미지 없음')
+        preview = await asyncio.to_thread(make_thumbnail, bytes(row['data']))
+    if preview is None:
+        raise HTTPException(415, '미리보기를 만들 수 없습니다.')
+    return Response(content=preview, media_type='image/jpeg',
+                    headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'})

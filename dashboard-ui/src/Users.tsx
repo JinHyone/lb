@@ -3,7 +3,6 @@ import { useEffect, useState, useRef } from 'react'
 import { Search, ChevronLeft, ChevronRight, UserRound, MessageSquare, ShieldAlert, Pencil } from 'lucide-react'
 import { type User, type UserDetail, type Progress, type Edits, dateTime, number, post, query } from './api'
 import { useResource } from './hooks'
-import { ChatHistory } from './ChatHistory'
 import { Empty, ErrorState, Field, Loading, Notice, Panel } from './ui'
 
 function safeDecode(value: string) { try { return decodeURIComponent(value) } catch { return '' } }
@@ -84,12 +83,13 @@ function UserPanel({ user, onBack }: { user: User; onBack: () => void }) {
     <button className="back-to-list" onClick={onBack}><ChevronLeft size={16}/> 사용자 목록</button>
     <div className="profile-heading"><span className="avatar large"><UserRound size={23}/></span><div><h2>{name}</h2><small className="break">{uid}</small></div></div>
     <div className="tabs" role="group" aria-label="사용자 상세">
-      {[['profile', '프로필', UserRound], ['chat', '채팅 기록', MessageSquare], ['manage', '정보 수정 · 경고', ShieldAlert]].map(([id, label, Icon]) => {
+      {[['profile', '프로필', UserRound], ['manage', '정보 수정 · 경고', ShieldAlert]].map(([id, label, Icon]) => {
         const I = Icon as typeof UserRound
         return <button key={String(id)} aria-pressed={tab === id} onClick={() => setTab(String(id))}><I size={15}/> {String(label)}</button>
       })}
+      <a className="profile-chat-link" href={'#chat/user/'+encodeURIComponent(uid)}><MessageSquare size={15}/> 채팅 기록</a>
     </div>
-    {tab === 'chat' ? <ChatHistory uid={uid}/> : tab === 'manage' ? <>
+    {tab === 'manage' ? <>
       <Notice text={feedback}/>
       {edits.loading ? <Loading/> : edits.error ? <ErrorState message={edits.error}/> : edits.data &&
         <EditForm uid={uid} edits={edits.data} progress={progress.data} onSaved={() => saved('사용자 정보를 저장했습니다.')}/>}

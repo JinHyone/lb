@@ -147,3 +147,113 @@ class HistoryFilterTests(unittest.IsolatedAsyncioTestCase):
             result = await dashboard.message_rooms(SimpleNamespace(), 'U1')
         self.assertTrue(result['rooms'][0]['is_main'])
         self.assertFalse(result['rooms'][1]['is_main'])
+
+class AudioTests(unittest.IsolatedAsyncioTestCase):
+    def test_audio_signatures_and_limits(self):
+        cases = [
+            (b'\x00\x00\x00\x10ftypM4A \x00\x00\x00\x00', 'audio/mp4'),
+            (b'ID3abc', 'audio/mpeg'), (b'\xff\xfbabc', 'audio/mpeg'),
+            (b'\xff\xf1abc', 'audio/aac'), (b'RIFF1234WAVEdata', 'audio/wav'),
+            (b'OggSdata', 'audio/ogg'), (b'fLaCdata', 'audio/flac'),
+        ]
+        for data, mime in cases:
+            with self.subTest(mime=mime):
+                self.assertEqual(chat_media.audio_content_type(data), mime)
+        self.assertIsNone(chat_media.audio_content_type(b'\x00\x00\x00\x10ftypavif\x00\x00\x00\x00'))
+        self.assertIsNone(chat_media.audio_content_type(b'ID3' + b'x' * chat_media.MAX_AUDIO_BYTES))
+        self.assertIsNone(chat_media.audio_content_type(b'<html>error</html>'))
+
+    async def test_audio_saved_and_transcoding_retried(self):
+        conn = SimpleNamespace(execute=AsyncMock())
+        @asynccontextmanager
+        async def db():
+            yield SimpleNamespace(conn=conn)
+        blob = SimpleNamespace(get_message_content=AsyncMock(return_value=b'ID3audio'),
+            get_message_content_transcoding_by_message_id=AsyncMock(return_value=SimpleNamespace(status='processing')))
+        row = dict(message_id=3, line_message_id='a', attempts=1, message_type='audio')
+        with patch.object(chat_media, 'db_connect', db):
+            await chat_media.process_image(blob, row, 'token')
+            self.assertEqual(conn.execute.await_args.args[3], 'audio/mpeg')
+            blob.get_message_content.return_value = None
+            await chat_media.process_image(blob, row, 'token')
+            self.assertEqual(conn.execute.await_args.args[3], 'pending')
+            self.assertEqual(conn.execute.await_args.args[4], 5.0)
+            blob.get_message_content_transcoding_by_message_id.return_value.status = 'failed'
+            await chat_media.process_image(blob, row, 'token')
+            self.assertEqual(conn.execute.await_args.args[3], 'failed')
+
+    async def test_video_transcoding_failure_is_terminal(self):
+        conn = SimpleNamespace(execute=AsyncMock())
+        @asynccontextmanager
+        async def db():
+            yield SimpleNamespace(conn=conn)
+        blob = SimpleNamespace(get_message_content=AsyncMock(return_value=None),
+            get_message_content_transcoding_by_message_id=AsyncMock(return_value=SimpleNamespace(status='failed')))
+        with patch.object(chat_media, 'db_connect', db):
+            await chat_media.process_image(blob, dict(message_id=4, line_message_id='v', attempts=1, message_type='video'), 'token')
+        self.assertEqual(conn.execute.await_args.args[3], 'failed')
+
+class ExplorerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_auth_required(self):
+        request = SimpleNamespace(headers={})
+        with patch.object(dashboard, 'settings', SimpleNamespace(admin_api_token='secret')):
+            for endpoint in (dashboard.chat_rooms, dashboard.chat_messages):
+                with self.assertRaises(HTTPException) as error:
+                    await endpoint(request)
+                self.assertEqual(error.exception.status_code, 403)
+
+    async def test_search_cursor_and_day_are_bound(self):
+        from datetime import date
+        conn = SimpleNamespace(fetch=AsyncMock(return_value=[
+            {'id':i,'chat_id':'group:1','user_id':'U1'} for i in range(50, 9, -1)]))
+        @asynccontextmanager
+        async def db():
+            yield SimpleNamespace(conn=conn)
+        with patch.object(dashboard, 'authorize'), patch.object(dashboard, 'db_connect', db), \
+             patch.object(dashboard, 'meta', AsyncMock(return_value='group:1')), \
+             patch.object(dashboard, 'settings', SimpleNamespace(timezone='Asia/Seoul')):
+            result = await dashboard.chat_messages(SimpleNamespace(), before=99, user_id='U1',
+                room_id='group:1', q="안녕' OR true", kind='audio', state='deleted', day=date(2026,12,2))
+        sql, *args = conn.fetch.await_args.args
+        self.assertNotIn("안녕' OR true", sql)
+        self.assertIn('m.unsent_at IS NOT NULL', sql)
+        self.assertEqual(args, [99,'U1','group:1',"안녕' OR true",'audio',
+            '2026-12-01T15:00:00+00:00','2026-12-02T15:00:00+00:00'])
+        self.assertEqual(len(result['messages']),40)
+        self.assertEqual(result['next_before'],'11')
+        self.assertTrue(result['messages'][0]['is_main'])
+
+    async def test_room_search_is_parameterized(self):
+        conn = SimpleNamespace(fetch=AsyncMock(return_value=[
+            {'chat_id':'g','last_id':42,'last_at':'2026-12-01','chat_name':'본방'}]))
+        @asynccontextmanager
+        async def db():
+            yield SimpleNamespace(conn=conn)
+        with patch.object(dashboard, 'authorize'), patch.object(dashboard, 'db_connect', db), \
+             patch.object(dashboard, 'meta', AsyncMock(return_value='g')):
+            result = await dashboard.chat_rooms(SimpleNamespace(), q="검색' OR true")
+        sql, *args = conn.fetch.await_args.args
+        self.assertNotIn("검색' OR true", sql)
+        self.assertEqual(args,['g',"검색' OR true"])
+        self.assertEqual(result['rooms'][0]['last_id'],'42')
+
+class ThumbnailTests(unittest.IsolatedAsyncioTestCase):
+    def test_preview_is_small_jpeg(self):
+        from io import BytesIO
+        from PIL import Image
+        from linebot_app.chat_thumbnails import make_thumbnail
+        source = BytesIO()
+        Image.new('RGB', (1200, 800), 'red').save(source, 'PNG')
+        preview = make_thumbnail(source.getvalue())
+        self.assertIsNotNone(preview)
+        with Image.open(BytesIO(preview)) as image:
+            self.assertEqual(image.format, 'JPEG')
+            self.assertLessEqual(image.width, 480)
+            self.assertLessEqual(image.height, 320)
+        self.assertIsNone(make_thumbnail(b'not an image'))
+
+    async def test_preview_requires_auth(self):
+        with patch.object(dashboard, 'settings', SimpleNamespace(admin_api_token='secret')):
+            with self.assertRaises(HTTPException) as error:
+                await dashboard.message_thumbnail(SimpleNamespace(headers={}), 1)
+            self.assertEqual(error.exception.status_code, 403)

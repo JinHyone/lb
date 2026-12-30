@@ -95,7 +95,7 @@ async def record_event(
                    VALUES(?,?,?,?,?,?,?) RETURNING id""",
                 (event_id, line_message_id, user_id, chat_id, message_type, message_text, now),
             )).fetchone()
-            if message_type in ("image", "video") and line_message_id:
+            if message_type in ("image", "video", "audio") and line_message_id:
                 await db.execute("INSERT INTO message_media(message_id) VALUES(?)", (message_row["id"],))
             if user_id and is_countable_message(message_type, message_text):
                 main_room = await (await db.execute(
@@ -160,7 +160,7 @@ async def record_event(
                         (event_id, chat_id, user_id, message_text, now),
                     )
             await db.commit()
-            if message_type in ("image", "video") and line_message_id:
+            if message_type in ("image", "video", "audio") and line_message_id:
                 from .chat_media import notify_media_available
                 notify_media_available()
             return {"is_new_user": is_new, "created_at": now}

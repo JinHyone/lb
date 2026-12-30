@@ -267,7 +267,7 @@ async def health(deep:bool=False):
             activity=await read_activity(db)
             alerts['소통 그룹 이모티콘 중복']=len(set(activity['male_emojis'])&set(activity['female_emojis']))
             alerts['경고 누적 사용자']=await c.fetchval("SELECT count(*) FROM (SELECT target_id FROM moderation_warnings WHERE active AND chat_id=$1 GROUP BY target_id HAVING count(*) >= $2) t",main,settings.warning_alert_threshold)
-            alerts['이미지 저장 실패']=await c.fetchval("SELECT count(*) FROM message_media WHERE status='failed'")
+            alerts['미디어 저장 실패']=await c.fetchval("SELECT count(*) FROM message_media WHERE status='failed'")
             if deep:
                 alerts['누적·일별 합계 차이 (수동 수정 포함)']=await c.fetchval("""SELECT count(*) FROM user_message_stats FULL JOIN
                   (SELECT user_id,sum(message_count) n FROM daily_user_message_stats GROUP BY user_id) d USING(user_id)

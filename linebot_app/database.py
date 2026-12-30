@@ -384,6 +384,16 @@ async def initialize_database() -> dict[str, str]:
                         ON membership_events(chat_id,occurred_at DESC,id DESC)
                         WHERE nullif(chat_name,'') IS NOT NULL""")
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(15)")
+                if not await conn.fetchval("SELECT 1 FROM schema_migrations WHERE version=16"):
+                    await conn.execute("""INSERT INTO message_media(message_id)
+                        SELECT id FROM messages WHERE message_type='audio'
+                        AND line_message_id IS NOT NULL AND line_message_id<>''
+                        AND created_at::timestamptz > now() - interval '1 day'
+                        ON CONFLICT DO NOTHING""")
+                    await conn.execute("INSERT INTO schema_migrations(version) VALUES(16)")
+                if not await conn.fetchval("SELECT 1 FROM schema_migrations WHERE version=17"):
+                    await conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_room_id ON messages(chat_id,id DESC)")
+                    await conn.execute("INSERT INTO schema_migrations(version) VALUES(17)")
             activity_settings = await conn.fetch(
             "SELECT key, value FROM bot_metadata WHERE key LIKE 'activity_%' OR key LIKE 'role_emoji_%'"
             )

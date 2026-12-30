@@ -467,3 +467,83 @@ tbody tr:hover{background:#f3faf8}
   .chat-entry { padding:10px }
   .media-dialog { width:96vw }
 }
+
+.media-stage audio { width:min(100%,480px); margin:18px 0; }
+
+/* Dedicated conversation workspace */
+.chat-explorer { display:grid; gap:16px; min-width:0 }
+.explorer-layout { display:grid; grid-template-columns:230px minmax(0,1fr); gap:14px; min-width:0; align-items:stretch }
+.explorer-rooms,.explorer-workspace { border:1px solid var(--line); background:white; border-radius:16px; box-shadow:var(--shadow); min-width:0; overflow:hidden }
+.explorer-rooms { display:flex; flex-direction:column; height:min(76dvh,850px); min-height:430px }
+.room-heading { display:flex; align-items:center; gap:9px; padding:17px 14px 11px; color:var(--ink) }
+.room-search { display:flex; align-items:center; gap:8px; border:1px solid var(--line); border-radius:9px; padding:0 9px; color:var(--muted); background:#fff; min-width:0 }
+.explorer-rooms>.room-search { margin:0 12px 12px }
+.room-search input { width:100%; border:0; background:transparent; padding:9px 2px; font-size:13px }
+.room-search input:focus { outline:none }
+.room-search:focus-within { outline:2px solid var(--accent); outline-offset:1px }
+.room-list { overflow:auto; padding:0 8px 12px; display:grid; align-content:start; gap:3px; flex:1 }
+.room-list button { width:100%; justify-content:flex-start; text-align:left; border:1px solid transparent; background:transparent; padding:9px 6px; gap:9px }
+.room-list button.room-active { background:var(--soft); border-color:#b8ded2; color:var(--accent-dark) }
+.room-avatar,.entry-avatar { display:grid; place-items:center; flex-shrink:0; width:34px; height:34px; border-radius:11px; background:#e8f1f3; color:#346272; font-weight:700; font-size:14px }
+.room-list button>span:last-child { display:grid; min-width:0; gap:3px }
+.room-list strong,.room-list small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.room-list small,.room-empty { font-size:11px; font-weight:400 }
+.room-empty { padding:12px }
+.room-mobile-select { display:none }
+.explorer-workspace { display:flex; flex-direction:column; height:min(76dvh,850px); min-height:430px }
+.explorer-header { padding:15px 18px 12px; display:grid; gap:11px; border-bottom:1px solid var(--line); background:#fff }
+.explorer-title { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px }
+.explorer-title h2 { overflow-wrap:anywhere }
+.explorer-title small { font-size:11px }
+.explorer-search,.day-controls { display:flex; align-items:center; gap:7px; flex-wrap:wrap }
+.explorer-search>.chat-search { flex:1; min-width:120px; padding:3px 9px }
+.explorer-search>.chat-search input { padding:7px 0 }
+.explorer-filters,.sender-picker { position:relative }
+.explorer-filters summary { display:flex; align-items:center; gap:5px; border:1px solid var(--line); padding:9px; border-radius:9px; font-size:13px; list-style:none }
+.filter-popover,.sender-results { position:absolute; right:0; top:calc(100% + 5px); z-index:3; display:grid; gap:9px; padding:12px; background:white; border:1px solid var(--line); border-radius:12px; box-shadow:0 8px 24px #18384b25; width:210px }
+.filter-popover label { display:grid; gap:4px; font-size:12px; color:var(--muted) }
+.sender-results { width:240px; max-height:260px; overflow:auto }
+.sender-results button { justify-content:space-between; font-size:13px }
+.sender-results .sender-close { padding:3px; justify-self:end; border:0 }
+.sender-chip { background:var(--soft); color:var(--accent-dark); padding:7px 9px; font-size:13px }
+.day-controls { color:var(--muted); font-size:13px }
+.day-controls button { padding:6px 8px; font-size:12px }
+.day-controls input { padding:6px 8px; font-size:13px }
+.active-filters button { margin-left:8px; border:0; background:transparent; padding:2px 5px; font-size:12px; color:var(--accent-dark) }
+.explorer-count { text-align:right; font-size:11px; color:var(--muted); padding:7px 15px; background:#f5f8fa }
+.explorer-scroll { flex:1; overflow-y:auto; overscroll-behavior:contain; padding:8px clamp(10px,2vw,22px) 18px; background:#f5f8fa; min-height:0; overflow-anchor:none }
+.load-older { display:flex; justify-content:center; padding:5px }
+.load-older button { font-size:12px; padding:7px 12px }
+.explorer-entry { display:flex; gap:9px; padding:8px 0; min-width:0 }
+.entry-avatar { width:32px; height:32px; border-radius:50%; background:#dceee8; color:var(--accent-dark) }
+.entry-body { min-width:0; max-width:min(90%,720px); flex:1 }
+.entry-meta { display:flex; align-items:center; flex-wrap:wrap; gap:7px; font-size:11px; color:var(--muted); margin:0 0 5px }
+.sender-link { border:0; background:transparent; color:var(--ink); padding:0; font-size:13px; text-align:left; overflow-wrap:anywhere }
+.sender-link:hover:not(:disabled) { background:transparent; text-decoration:underline }
+.entry-text { display:inline-block; max-width:100%; white-space:pre-wrap; overflow-wrap:anywhere; background:white; border:1px solid var(--line); border-radius:3px 12px 12px 12px; padding:9px 12px; font-size:15px; line-height:1.65 }
+.entry-text mark { background:#fce2a2; color:inherit }
+.entry-deleted .entry-text { background:#fff8e9; border-color:#e9d5ad }
+.entry-copy { margin-left:auto; background:transparent; border:0; padding:3px 5px; color:var(--muted); font-size:11px }
+.profile-chat-link { display:inline-flex; align-items:center; gap:7px; padding:9px 12px; color:var(--muted); border-radius:9px; text-decoration:none; font-size:14px; font-weight:600 }
+.profile-chat-link:hover { background:var(--soft); color:var(--accent-dark) }
+@media(max-width:1100px){.explorer-layout{grid-template-columns:190px minmax(0,1fr)}}
+@media(max-width:720px){
+  .explorer-layout { display:block }
+  .explorer-rooms { height:auto; min-height:0; margin-bottom:9px; padding:9px 12px; gap:5px; border-radius:12px }
+  .room-heading { padding:0; font-size:13px }
+  .explorer-rooms>.room-search,.room-list { display:none }
+  .room-mobile-select { display:block; width:100%; font-size:14px; padding:7px }
+  .explorer-workspace { height:72dvh; min-height:390px }
+  .explorer-header { padding:11px; gap:8px }
+  .entry-avatar { width:26px; height:26px; font-size:12px }
+  .entry-text { font-size:14px }
+  .sender-results { width:min(240px,80vw) }
+}
+@media(max-width:720px){
+  .explorer-rooms>.room-search { display:flex; margin:0; }
+}
+.explorer-workspace { position:relative }
+.jump-latest { position:absolute; bottom:12px; right:16px; border-color:#b8ded2; background:white; color:var(--accent-dark); box-shadow:0 3px 12px #18384b20; font-size:12px }
+.image-preview { margin-top:3px; background:var(--soft); color:var(--accent-dark); border-color:#c4e1d8; padding:8px 12px }
+.image-preview.has-preview { padding:0; overflow:hidden; background:#e4ebef; border-color:var(--line) }
+.image-preview img { display:block; max-width:min(100%,240px); max-height:180px; object-fit:contain }

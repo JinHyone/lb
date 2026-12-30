@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { LayoutDashboard, Users, ChartNoAxesCombined, Trophy, ClipboardList, Settings2, LogOut, Menu, ShieldCheck, ArrowRight, Bot, X, type LucideIcon } from 'lucide-react'
+import { LayoutDashboard, Users, ChartNoAxesCombined, Trophy, ClipboardList, Settings2, MessagesSquare, LogOut, Menu, ShieldCheck, ArrowRight, Bot, X, type LucideIcon } from 'lucide-react'
 import { request, setLoginToken, setSession, type Summary } from './api'
 import { Loading } from './ui'
 import './style.css'
@@ -9,6 +9,7 @@ import { QuickSearch } from './QuickSearch'
 const BotOpsPage = lazy(() => import('./BotOps').then(m => ({ default: m.BotOpsPage })))
 const Overview = lazy(() => import('./Analytics').then(m => ({ default: m.Overview })))
 const ActivityPage = lazy(() => import('./Analytics').then(m => ({ default: m.ActivityPage })))
+const ChatExplorer = lazy(() => import('./ChatExplorer').then(m => ({ default: m.ChatExplorer })))
 const UsersPage = lazy(() => import('./Users').then(m => ({ default: m.UsersPage })))
 const LevelsPage = lazy(() => import('./Operations').then(m => ({ default: m.LevelsPage })))
 const AuditPage = lazy(() => import('./Operations').then(m => ({ default: m.AuditPage })))
@@ -18,6 +19,7 @@ const pages = [
   { id: 'overview', title: '운영 현황', icon: LayoutDashboard },
   { id: 'bot', title: '봇 운영', icon: Bot },
   { id: 'users', title: '사용자 관리', icon: Users },
+  { id: 'chat', title: '채팅 기록', icon: MessagesSquare },
   { id: 'activity', title: '활동 분석', icon: ChartNoAxesCombined },
   { id: 'levels', title: '레벨 순위', icon: Trophy },
   { id: 'audit', title: '관리 기록', icon: ClipboardList },
@@ -83,7 +85,7 @@ function App() {
       <Brand/>
       <button className="close-menu" aria-label="메뉴 닫기" onClick={()=>setMenu(false)}><X size={19}/></button>
       <nav aria-label="관리자 메뉴">{[
-        {label:'워크스페이스', ids:['overview','users','activity','levels']},
+        {label:'워크스페이스', ids:['overview','users','chat','activity','levels']},
         {label:'운영 관리', ids:['bot','audit','system']}
       ].map(group=><div className="nav-group" key={group.label}><div className="nav-label">{group.label}</div>
         {group.ids.map(id=>pages.find(p=>p.id===id)!).map(({id,title,icon:Icon})=>
@@ -101,6 +103,7 @@ function App() {
         {page === 'overview' && <Overview revision={revision} refresh={() => setRevision(n => n + 1)}/>}
         {page === 'bot' && <BotOpsPage revision={revision}/>}
         {page === 'users' && <UsersPage revision={revision}/>}
+        {page === 'chat' && <ChatExplorer/>}
         {page === 'activity' && <ActivityPage revision={revision}/>}
         {page === 'levels' && <LevelsPage revision={revision}/>}
         {page === 'audit' && <AuditPage revision={revision}/>}

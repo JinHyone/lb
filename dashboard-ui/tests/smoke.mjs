@@ -39,6 +39,9 @@ try {
     user: { user: { display_name: '테스트', first_seen: '2026-12-01', last_seen: '2026-12-29' }, nicknames: [], membership: [], warnings: [] },
     progression: { total: 100, chat_total: 100, level: 2, xp: 20, need: 100, ranks: [[1, 2]], days: {}, today: '2026-12-29' },
     'user/edits': { alias: '', memo: '', audit: [] },
+    'chat/rooms': {rooms:[{chat_id:'group:g',chat_name:'본방 테스트',is_main:true,last_at:'2026-12-29'}],timezone:'Asia/Seoul',main_room:'group:g'},
+    'chat/messages': {messages:[{id:'1',user_id:'U1',sender_name:'테스트',room_name:'본방 테스트',is_main:true,
+      chat_id:'group:g',message_type:'text',message_text:'테스트 메시지',created_at:'2026-12-29T12:00:00+00:00',unsent_at:null}],next_before:null},
     'user/message-rooms': { rooms: [{chat_id:'group:g',chat_name:'본방 테스트',is_main:true}] },
     'user/messages': { messages: [{ id: '1', chat_id: 'group:g', is_main: true, message_type: 'text', message_text: '테스트 메시지', created_at: '2026-12-29', unsent_at: null }], next_before: null },
     fun: { title: '키워드 분석', subtitle: '최근 7일', items: [['테스트', 3]], rising: [] },
@@ -62,7 +65,9 @@ try {
     if (key==='ops/access-state')
       return route.fulfill({json:{user:{user_id:'U1',display_name:'테스트',last_seen:'2026-12-29',display_name_updated_at:'2026-12-29'},
         roles:['인증자'],admin:false,permission_manager:false,commands:{nickname_generate:{allowed:accessAllowed,source:accessAllowed?'개인 설정':'기본 제한'}}}})
-    const body = key === 'user/messages' && url.searchParams.get('state') === 'deleted'
+    const body = key === 'chat/messages' && url.searchParams.get('state') === 'deleted'
+      ? {messages:[{...data['chat/messages'].messages[0],message_text:'삭제 테스트',unsent_at:'2026-12-29'}],next_before:null}
+      : key === 'user/messages' && url.searchParams.get('state') === 'deleted'
       ? { messages: [{ ...data[key].messages[0], message_text: '삭제 테스트', unsent_at: '2026-12-29' }], next_before: null }
       : data[key] || { ok: true }
     await route.fulfill({ json: body })
@@ -106,15 +111,17 @@ try {
   await page.getByRole('button', { name: /테스트/ }).click()
   await page.getByText('활동 캘린더').click()
   await page.getByLabel('활동 월').waitFor()
-  await page.getByRole('button', { name: '채팅 기록' }).click()
+  await page.getByRole('link', { name: '채팅 기록' }).last().click()
   await page.getByText('테스트 메시지').waitFor()
   await page.getByLabel('채팅 내용 검색').fill('테스트')
   await page.getByRole('button',{name:'검색',exact:true}).click()
-  await page.getByText('검색어: 테스트').waitFor()
-  await page.getByText('날짜 · 대화방 · 유형 필터').click()
-  await page.getByRole('button',{name:'초기화'}).click()
-  await page.getByRole('button', { name: '삭제된 기록' }).click()
+  await page.getByText('검색어 테스트').waitFor()
+  await page.getByText('필터', {exact:true}).click()
+  await page.getByLabel('기록 상태').selectOption('deleted')
+  await page.getByRole('button',{name:'필터 적용'}).click()
   await page.getByText('삭제 테스트').waitFor()
+  await page.getByRole('link',{name:'사용자 관리'}).click()
+  await page.getByRole('button',{name:/테스트/}).click()
   await page.getByRole('button', { name: '정보 수정 · 경고' }).click()
   await page.getByText('본방 경고 관리').waitFor()
   for (const title of ['활동 분석', '레벨 순위', '관리 기록', '시스템 · 설정']) {
