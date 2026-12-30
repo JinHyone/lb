@@ -363,7 +363,7 @@ function Tools({c}:{c:Config}) {
   </>
 }
 export function BotOpsPage({revision}:{revision:number}) {
-  const [section,setSection]=useState<Section>(sections.find(([id])=>id===location.hash.split('/')[1])?.[0]||'rooms'); const [local,setLocal]=useState(0)
+  const section:Section=sections.find(([id])=>id===location.hash.split('/')[1])?.[0]||'rooms'; const [local,setLocal]=useState(0)
   const config=useResource<Config>('ops/config',revision+local)
   const [notice,setNotice]=useState('')
   const refresh=()=>{setNotice('변경 사항을 반영했습니다.');setLocal(n=>n+1)}
@@ -371,7 +371,7 @@ export function BotOpsPage({revision}:{revision:number}) {
     <div className="section-intro"><div><span className="eyebrow">BOT OPERATIONS</span><h1>봇 운영</h1><p>명령어 설정과 운영 보고서를 대시보드에서 관리합니다.</p></div>
       <button onClick={()=>{setNotice('');setLocal(n=>n+1)}}>새로고침</button></div>
     <Notice text={notice}/>
-    <div className="tabs" aria-label="봇 운영 메뉴">{sections.map(([id,label])=><button key={id} aria-pressed={section===id} onClick={()=>setSection(id)}>{label}</button>)}</div>
+    <nav className="tabs route-tabs" aria-label="봇 운영 메뉴">{sections.map(([id,label])=><a key={id} href={'#bot/'+id} aria-current={section===id?'page':undefined}>{label}</a>)}</nav>
     {config.loading?<Loading/>:config.error?<ErrorState message={config.error}/>:config.data&&
       <div className="ops-content" key={local+'-'+section}>
         {section==='rooms'&&<Rooms c={config.data} refresh={refresh}/>}

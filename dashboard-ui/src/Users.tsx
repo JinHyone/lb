@@ -1,14 +1,17 @@
 import { Directory, Calendar, Timeline } from './Console'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { Search, ChevronLeft, ChevronRight, UserRound, MessageSquare, ShieldAlert, Pencil } from 'lucide-react'
 import { type User, type UserDetail, type Progress, type Edits, dateTime, number, post, query } from './api'
 import { useResource } from './hooks'
 import { ChatHistory } from './ChatHistory'
 import { Empty, ErrorState, Field, Loading, Notice, Panel } from './ui'
 
+function safeDecode(value: string) { try { return decodeURIComponent(value) } catch { return '' } }
+
 export function UsersPage({ revision }: { revision: number }) {
-  const [advanced,mode]=useState(location.hash==="#users/batch")
-  const uid=location.hash==='#users/batch'?'':decodeURIComponent(location.hash.split('/')[1]||'')
+  const advanced=location.hash==="#users/batch"
+  const uid=location.hash==='#users/batch'?'':safeDecode(location.hash.split('/')[1]||'')
+  const listScroll = useRef(0)
   const [search, setSearch] = useState('')
   const [term, setTerm] = useState('')
   const [status, setStatus] = useState('all')
@@ -21,8 +24,8 @@ export function UsersPage({ revision }: { revision: number }) {
   const list = useResource<{ users: User[]; more: boolean }>('users' + query({ q: term, status, page }), revision)
   return <>
     <div className="section-intro"><div><span className="eyebrow">COMMUNITY</span><h1>사용자 관리</h1><p>사용자 정보, 채팅 기록과 경고를 관리합니다.</p></div></div>
-    <div className="segmented"><button aria-pressed={!advanced} onClick={()=>mode(false)}>개인별 관리</button><button aria-pressed={advanced} onClick={()=>mode(true)}>상세 검색 · 비교 · 일괄 관리</button></div>
-    {advanced?<Directory/>:<div className="users-layout">
+    <nav className="tabs route-tabs" aria-label="사용자 관리 메뉴"><a href="#users" aria-current={!advanced?'page':undefined}>개인별 관리</a><a href="#users/batch" aria-current={advanced?'page':undefined}>상세 검색 · 비교 · 일괄 관리</a></nav>
+    {advanced?<Directory/>:<div className={'users-layout '+(selected?'has-selection':'')}>
       <Panel title="사용자 목록" className="user-list-panel">
         <div className="form-stack">
           <div className="search-box"><Search size={17}/><input aria-label="사용자 검색" value={search} onChange={e => setSearch(e.target.value)} placeholder="닉네임 또는 ID"/></div>
@@ -33,7 +36,12 @@ export function UsersPage({ revision }: { revision: number }) {
         {list.loading ? <Loading/> : list.error ? <ErrorState message={list.error}/> : <>
           {!list.data?.users.length && <Empty>검색 결과가 없습니다.</Empty>}
           <div className="user-list">{list.data?.users.map(u => <button key={u.user_id} className={'user-row ' + (selected?.user_id === u.user_id ? 'selected' : '')}
-            onClick={() => setSelected(u)} aria-pressed={selected?.user_id === u.user_id}>
+            onClick={() => {
+              if (selected?.user_id === u.user_id) return
+              listScroll.current = window.scrollY
+              setSelected(u); history.pushState(null,'','#users/'+encodeURIComponent(u.user_id))
+              if (window.matchMedia('(max-width: 650px)').matches) window.scrollTo(0,0)
+            }} aria-pressed={selected?.user_id === u.user_id}>
             <span className="avatar"><UserRound size={17}/></span><span className="user-name"><strong>{u.alias || u.display_name || '이름 미확인'}</strong>
               <small>{u.last_seen?.slice(0, 10) || '활동 없음'}</small></span>
           </button>)}</div>
@@ -41,7 +49,7 @@ export function UsersPage({ revision }: { revision: number }) {
         <div className="pagination"><button aria-label="이전 페이지" disabled={page === 1} onClick={() => setPage(p => p - 1)}><ChevronLeft size={16}/></button>
           <span>{page} 페이지</span><button aria-label="다음 페이지" disabled={!list.data?.more} onClick={() => setPage(p => p + 1)}><ChevronRight size={16}/></button></div>
       </Panel>
-      {selected ? <UserPanel key={selected.user_id} user={selected}/> : <Panel className="select-placeholder"><Empty>왼쪽에서 사용자를 선택하세요.</Empty></Panel>}
+      {selected ? <UserPanel key={selected.user_id} user={selected} onBack={()=>{setSelected(null);history.replaceState(null,'','#users');requestAnimationFrame(()=>window.scrollTo(0,listScroll.current))}}/> : <Panel className="select-placeholder"><Empty>왼쪽에서 사용자를 선택하세요.</Empty></Panel>}
     </div>}
   </>
 }
@@ -61,7 +69,7 @@ function AccountStatus({uid}:{uid:string}) {
     {(error||r.error)&&<p className="error">{error||r.error}</p>}
   </div>
 }
-function UserPanel({ user }: { user: User }) {
+function UserPanel({ user, onBack }: { user: User; onBack: () => void }) {
   const uid = user.user_id
   const q = query({ user_id: uid })
   const [tab, setTab] = useState('profile')
@@ -73,6 +81,7 @@ function UserPanel({ user }: { user: User }) {
   const edits = useResource<Edits>('user/edits' + q, revision)
   const name = edits.data?.alias || detail.data?.user.display_name || user.alias || user.display_name || '이름 미확인'
   return <Panel className="user-detail-panel">
+    <button className="back-to-list" onClick={onBack}><ChevronLeft size={16}/> 사용자 목록</button>
     <div className="profile-heading"><span className="avatar large"><UserRound size={23}/></span><div><h2>{name}</h2><small className="break">{uid}</small></div></div>
     <div className="tabs" role="group" aria-label="사용자 상세">
       {[['profile', '프로필', UserRound], ['chat', '채팅 기록', MessageSquare], ['manage', '정보 수정 · 경고', ShieldAlert]].map(([id, label, Icon]) => {

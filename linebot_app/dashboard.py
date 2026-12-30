@@ -1,5 +1,7 @@
 """Read-only authenticated dashboard routes."""
-from typing import Literal
+from typing import Literal, Annotated
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 from .permissions import token_matches
 from fastapi import APIRouter, Request, HTTPException, Query
 from fastapi.responses import Response
@@ -37,22 +39,66 @@ async def user(request: Request, user_id: str):
         warnings=await rows(db,'SELECT created_at,active,reason,cancelled_reason FROM moderation_warnings WHERE target_id=? AND chat_id=? ORDER BY id DESC LIMIT 30',user_id,room) if room else []
     return {'user':dict(info[0]),'nicknames':[dict(r) for r in history],'membership':[dict(r) for r in membership],'warnings':[dict(r) for r in warnings]}
 
+@router.get('/user/message-rooms')
+async def message_rooms(request: Request, user_id: str = Query(min_length=1, max_length=128)):
+    authorize(request)
+    async with db_connect() as db:
+        room = await meta(db, 'main_stats_room')
+        result = await db.conn.fetch("""SELECT r.chat_id, n.chat_name FROM
+            (SELECT DISTINCT chat_id FROM messages WHERE user_id=$1) r
+            LEFT JOIN LATERAL (SELECT chat_name FROM membership_events
+              WHERE chat_id=r.chat_id AND nullif(chat_name,'') IS NOT NULL
+              ORDER BY occurred_at DESC,id DESC LIMIT 1) n ON true
+            ORDER BY (r.chat_id=$2) DESC NULLS LAST, coalesce(n.chat_name,r.chat_id)""", user_id, room)
+    return {'rooms': [dict(r, is_main=r['chat_id']==room) for r in result], 'timezone': settings.timezone}
+
+
 @router.get('/user/messages')
 async def user_messages(request: Request, user_id: str = Query(min_length=1, max_length=128),
                         before: int | None = Query(default=None, gt=0, le=9223372036854775807),
                         scope: Literal['all', 'main'] = 'all',
-                        state: Literal['normal', 'deleted'] = 'normal'):
+                        state: Literal['normal', 'deleted', 'all'] = 'normal',
+                        q: Annotated[str, Query(max_length=200)] = '',
+                        kind: Annotated[str, Query(max_length=40)] = '',
+                        room_id: Annotated[str, Query(max_length=160)] = '',
+                        start: date | None = None, end: date | None = None):
     authorize(request)
+    if start and end and start > end:
+        raise HTTPException(422, '시작일은 종료일보다 늦을 수 없습니다.')
+    if (start and start.year < 1900) or (end and not 1900 <= end.year <= 9998) or (start and start.year > 9998):
+        raise HTTPException(422, '날짜 범위를 확인하세요.')
+    zone = ZoneInfo(settings.timezone)
+    def boundary(day):
+        return datetime.combine(day, time.min, tzinfo=zone).astimezone(timezone.utc).isoformat()
+    lower = boundary(start) if start else None
+    upper = boundary(end + timedelta(days=1)) if end else None
     async with db_connect() as db:
         room = await meta(db, 'main_stats_room')
         if scope == 'main' and not room:
             raise HTTPException(409, '본방 미설정')
+        if scope == 'main' and room_id and room_id != room:
+            raise HTTPException(422, '대화방 범위를 확인하세요.')
+        args = [user_id, before, room if scope == 'main' else None,
+                None if state == 'all' else state == 'deleted']
+        filters = []
+        for value, condition in (
+            (q.strip() or None, "strpos(lower(coalesce(m.message_text,'')),lower($%d))>0"),
+            (kind or None, "m.message_type=$%d"),
+            (room_id or None, "m.chat_id=$%d"),
+            (lower, "m.created_at>=$%d"),
+            (upper, "m.created_at<$%d"),
+        ):
+            if value is not None:
+                args.append(value)
+                filters.append(condition % len(args))
+        extra = ''.join(' AND '+f for f in filters)
         result = await db.conn.fetch("""SELECT m.id,m.chat_id,m.message_type,m.message_text,m.created_at,
             m.unsent_at,mm.status AS media_status FROM messages m LEFT JOIN message_media mm ON mm.message_id=m.id
             WHERE m.user_id=$1 AND ($2::bigint IS NULL OR m.id<$2)
               AND ($3::text IS NULL OR m.chat_id=$3)
-              AND (($4::boolean AND m.unsent_at IS NOT NULL) OR (NOT $4::boolean AND m.unsent_at IS NULL))
-            ORDER BY m.id DESC LIMIT 31""", user_id, before, room if scope == 'main' else None, state == 'deleted')
+              AND ($4::boolean IS NULL OR ($4 AND m.unsent_at IS NOT NULL)
+                   OR (NOT $4 AND m.unsent_at IS NULL))""" + extra +
+            " ORDER BY m.id DESC LIMIT 31", *args)
     return {'messages': [dict(r, id=str(r['id']), is_main=r['chat_id'] == room) for r in result[:30]],
             'next_before': str(result[29]['id']) if len(result) > 30 else None}
 

@@ -19,6 +19,7 @@ function ActivityChart({ data }: { data: Activity }) {
 export function Overview({ revision, refresh }: { revision: number; refresh: () => void }) {
   const summary = useResource<Summary>('summary', revision)
   const activity = useResource<Activity>('activity', revision)
+  const health = useResource<{alerts:Record<string,number>}>('console/health', revision)
   if (summary.loading) return <Loading/>
   if (summary.error) return <ErrorState message={summary.error}/>
   if (!summary.data) return null
@@ -26,6 +27,10 @@ export function Overview({ revision, refresh }: { revision: number; refresh: () 
   return <>
     <div className="section-intro"><div><span className="eyebrow">OPERATIONS</span><h1>운영 현황</h1><p>커뮤니티의 활동과 운영 상태를 한눈에 확인하세요.</p></div>
       <button onClick={refresh}><RefreshCw size={16}/> 새로고침</button></div>
+    {!!Object.keys(health.data?.alerts || {}).length && <a className="attention-banner" href="#system/health">
+      <HeartPulse size={20}/><span><strong>확인이 필요한 운영 알림</strong>
+      <small>{Object.keys(health.data!.alerts).slice(0,3).join(' · ')}</small></span><ArrowUpRight size={18}/>
+    </a>}
     <div className="metrics">
       <Metric label="누적 채팅" value={number(d.messages_total)} icon={MessagesSquare} caption="본방 유효 채팅"/>
       <Metric label="오늘 채팅" value={number(d.messages_today)} icon={ActivityIcon} tone="blue" caption={d.date}/>

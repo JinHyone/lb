@@ -42,9 +42,14 @@ export function SystemPage({ revision }: { revision: number }) {
     try { await request('/admin/cleanup', { method: 'POST' }); setStatus('데이터 정리를 완료했습니다.') }
     catch (e) { setStatus((e as Error).message) } finally { setBusy(false) }
   }
+  const section = ['health','backups'].includes(location.hash.split('/')[1]) ? location.hash.split('/')[1] : 'settings'
   return <>
     <div className="section-intro"><div><span className="eyebrow">SYSTEM</span><h1>시스템 · 설정</h1><p>봇 설정과 서버 상태를 확인합니다.</p></div></div>
-    <HealthPanel/><Backups/><div className="two-col">
+    <nav className="tabs route-tabs" aria-label="시스템 메뉴">
+      {[['settings','시스템 정보'],['health','운영 알림 · 점검'],['backups','설정 백업 · 복원']].map(([id,label])=>
+        <a key={id} href={'#system/'+id} aria-current={section===id?'page':undefined}>{label}</a>)}
+    </nav>
+    {section==='health' ? <HealthPanel/> : section==='backups' ? <Backups/> : <><div className="two-col">
       <Panel title="봇 설정">{settings.loading ? <Loading/> : settings.error ? <ErrorState message={settings.error}/> : settings.data && <div className="rows">
         <div><span>본방</span><strong>{settings.data.main_room_configured ? '설정됨' : '미설정'}</strong></div>
         <div><span>관리자방</span><strong>{settings.data.admin_room_configured ? '설정됨' : '미설정'}</strong></div>
@@ -62,6 +67,6 @@ export function SystemPage({ revision }: { revision: number }) {
       <button className="danger" disabled={busy} onClick={cleanup}>데이터 정리 실행</button><Notice text={status}/>
     </Panel>
     {system.data && <Panel title="DB 마이그레이션"><div className="rows">{system.data.migrations.map(m =>
-      <div key={m.version}><span>버전 {m.version}</span><strong>{dateTime(m.applied_at)}</strong></div>)}</div></Panel>}
+      <div key={m.version}><span>버전 {m.version}</span><strong>{dateTime(m.applied_at)}</strong></div>)}</div></Panel>}</>}
   </>
 }

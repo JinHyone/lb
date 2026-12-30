@@ -379,6 +379,11 @@ async def initialize_database() -> dict[str, str]:
                         status TEXT NOT NULL CHECK(status IN ('available','unavailable','unknown')),
                         checked_at TIMESTAMPTZ NOT NULL DEFAULT now())""")
                     await conn.execute("INSERT INTO schema_migrations(version) VALUES(14)")
+                if not await conn.fetchval("SELECT 1 FROM schema_migrations WHERE version=15"):
+                    await conn.execute("""CREATE INDEX IF NOT EXISTS idx_membership_named_room_recent
+                        ON membership_events(chat_id,occurred_at DESC,id DESC)
+                        WHERE nullif(chat_name,'') IS NOT NULL""")
+                    await conn.execute("INSERT INTO schema_migrations(version) VALUES(15)")
             activity_settings = await conn.fetch(
             "SELECT key, value FROM bot_metadata WHERE key LIKE 'activity_%' OR key LIKE 'role_emoji_%'"
             )

@@ -1,5 +1,5 @@
-import {useState,useEffect,useRef} from 'react'
-import {Search,Bell,ArrowUpRight,ChevronLeft,ChevronRight} from 'lucide-react'
+import {useState,useEffect} from 'react'
+import {ChevronLeft,ChevronRight} from 'lucide-react'
 import {query,post,dateTime,number,type User,type Progress} from './api'
 import {useResource} from './hooks'
 import {Panel,Loading,ErrorState,Empty,Field,Notice} from './ui'
@@ -25,31 +25,6 @@ function useDelay(q:string){
  useEffect(()=>{const t=setTimeout(()=>set(q),250);return ()=>clearTimeout(t)},[q])
  return term
 }
-export function Quick({pages}:{pages:readonly {id:string;title:string}[]}){
- const dialog=useRef<HTMLDialogElement>(null)
- const [q,set]=useState(''), term=useDelay(q.trim())
- const [open,show]=useState(false)
- const users=useResource<{users:User[]}>(open&&term?'users'+query({q:term}):null)
- const config=useResource<Config>(open?'ops/config':null)
- const [tick,update]=useState(0)
- useEffect(()=>{const timer=setInterval(()=>{if(!document.hidden)update(n=>n+1)},60000);return ()=>clearInterval(timer)},[])
- const health=useResource<Health>('console/health',tick)
- const launch=()=>{show(true);dialog.current?.showModal()}
- useEffect(()=>{const key=(e:KeyboardEvent)=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();launch()}}
- window.addEventListener('keydown',key);return ()=>window.removeEventListener('keydown',key)},[])
- const destinations=[...pages,{title:'상세 검색 · 비교 · 일괄 관리',id:'users/batch'},{title:'설정 백업 · 복원',id:'system'},{title:'데이터 점검 · 오류 로그',id:'system/health'},...Object.entries({'대화방 · 환영':'rooms','소통 기준':'activity','역할 · 권한':'roles','쿨타임':'cooldowns','자동 응답':'replies','보고서':'reports','닉네임 생성':'tools'}).map(([title,k])=>({title,id:'bot/'+k}))]
- function go(id:string){dialog.current?.close();if(location.hash==='#'+id)window.dispatchEvent(new Event('hashchange'));else location.hash=id}
- const count=Object.keys(health.data?.alerts||{}).length
- return <div className="toolbar quick"><button onClick={launch} aria-label="빠른 검색"><Search size={16}/><span>빠른 검색　⌘ K</span></button>
- <button aria-label="운영 알림" onClick={()=>go('system/health')}><Bell size={16}/>{count||''}</button>
- <dialog className="palette" ref={dialog} onClose={()=>{show(false);set('')}}>
- <div className="toolbar"><input autoFocus placeholder="메뉴, 사용자, 명령어 검색" value={q} onChange={e=>set(e.target.value)}/><button onClick={()=>dialog.current?.close()}>닫기</button></div>
- {destinations.filter(x=>x.title.includes(q)).map(x=><button key={x.id} onClick={()=>go(x.id)}>{x.title}<ArrowUpRight size={16}/></button>)}
- {users.data?.users.map(u=><button key={u.user_id} onClick={()=>go('users/'+encodeURIComponent(u.user_id))}>{u.display_name||u.alias} <small>{u.user_id.slice(-8)}</small></button>)}
- {q&&Object.keys(config.data?.commands||{}).filter(k=>k.includes(q.replace(/^\//,''))).map(k=><button key={k} onClick={()=>go('bot/roles/'+encodeURIComponent(k))}>/{k}<small>권한 설정</small></button>)}
- </dialog></div>
-}
-
 export function Calendar({p}:{p:Progress}){
  const [month,set]=useState(p.today.slice(0,7))
  const [y,m]=month.split('-').map(Number)

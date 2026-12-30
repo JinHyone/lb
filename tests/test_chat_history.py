@@ -105,3 +105,45 @@ class ExpandedImageTests(unittest.TestCase):
         data = b'\xff\xd8\xff' + b'x' * (chat_media.MAX_IMAGE_BYTES - 3)
         self.assertEqual(chat_media.image_content_type(data), 'image/jpeg')
         self.assertIsNone(chat_media.image_content_type(data + b'x'))
+
+class HistoryFilterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_filters_are_bound_and_dates_use_local_midnight(self):
+        from datetime import date
+        conn = SimpleNamespace(fetch=AsyncMock(return_value=[]))
+        @asynccontextmanager
+        async def db():
+            yield SimpleNamespace(conn=conn)
+        with patch.object(dashboard, 'authorize'), patch.object(dashboard, 'db_connect', db), \
+             patch.object(dashboard, 'meta', AsyncMock(return_value='group:main')), \
+             patch.object(dashboard, 'settings', SimpleNamespace(timezone='Asia/Seoul')):
+            result = await dashboard.user_messages(SimpleNamespace(), 'U1', None, 'all', 'all',
+                q="안녕' OR true", kind='text', room_id='group:one',
+                start=date(2026, 12, 1), end=date(2026, 12, 2))
+        sql, *args = conn.fetch.await_args.args
+        self.assertNotIn("안녕' OR true", sql)
+        self.assertEqual(args, ['U1', None, None, None, "안녕' OR true", 'text', 'group:one',
+            '2026-11-30T15:00:00+00:00', '2026-12-02T15:00:00+00:00'])
+        self.assertIn('m.created_at<$9', sql)
+        self.assertEqual(result['messages'], [])
+
+    async def test_invalid_date_range_and_room_authorization(self):
+        from datetime import date
+        with patch.object(dashboard, 'authorize'):
+            with self.assertRaises(HTTPException) as error:
+                await dashboard.user_messages(SimpleNamespace(), 'U1', None, 'all', 'normal',
+                    start=date(2026, 12, 3), end=date(2026, 12, 2))
+            self.assertEqual(error.exception.status_code, 422)
+        with self.assertRaises(HTTPException):
+            await dashboard.message_rooms(SimpleNamespace(headers={}), 'U1')
+
+    async def test_room_names_and_main_flag(self):
+        conn = SimpleNamespace(fetch=AsyncMock(return_value=[
+            {'chat_id':'group:one','chat_name':'본방'}, {'chat_id':'room:two','chat_name':None}]))
+        @asynccontextmanager
+        async def db():
+            yield SimpleNamespace(conn=conn)
+        with patch.object(dashboard, 'authorize'), patch.object(dashboard, 'db_connect', db), \
+             patch.object(dashboard, 'meta', AsyncMock(return_value='group:one')):
+            result = await dashboard.message_rooms(SimpleNamespace(), 'U1')
+        self.assertTrue(result['rooms'][0]['is_main'])
+        self.assertFalse(result['rooms'][1]['is_main'])

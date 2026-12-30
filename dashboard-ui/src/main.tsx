@@ -1,10 +1,10 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { LayoutDashboard, Users, ChartNoAxesCombined, Trophy, ClipboardList, Settings2, LogOut, Menu, ShieldCheck, ArrowRight, Bot, type LucideIcon } from 'lucide-react'
+import { LayoutDashboard, Users, ChartNoAxesCombined, Trophy, ClipboardList, Settings2, LogOut, Menu, ShieldCheck, ArrowRight, Bot, X, type LucideIcon } from 'lucide-react'
 import { request, setLoginToken, setSession, type Summary } from './api'
 import { Loading } from './ui'
 import './style.css'
-import { Quick } from './Console'
+import { QuickSearch } from './QuickSearch'
 
 const BotOpsPage = lazy(() => import('./BotOps').then(m => ({ default: m.BotOpsPage })))
 const Overview = lazy(() => import('./Analytics').then(m => ({ default: m.Overview })))
@@ -61,6 +61,12 @@ function App() {
   const [menu, setMenu] = useState(false)
   const [expired, setExpired] = useState(false)
   useEffect(() => {
+    if (!menu) return
+    const close = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenu(false) }
+    window.addEventListener('keydown', close)
+    return () => window.removeEventListener('keydown', close)
+  }, [menu])
+  useEffect(() => {
     const hash = () => { setPage(currentPage()); setRevision(n=>n+1); window.scrollTo(0,0); setMenu(false) }
     const expire = () => { setSession(''); setAuthenticated(false); setExpired(true); setMenu(false) }
     window.addEventListener('hashchange', hash)
@@ -74,17 +80,22 @@ function App() {
   return <div className="app-shell">
     {menu && <button className="scrim" aria-label="메뉴 닫기" onClick={() => setMenu(false)}/>}
     <aside className={'sidebar ' + (menu ? 'open' : '')}>
-      <Brand/><div className="nav-label">워크스페이스</div>
-      <nav aria-label="관리자 메뉴">{pages.map(({ id, title, icon: Icon }: { id: Page; title: string; icon: LucideIcon }) =>
-        <a key={id} href={'#' + id} className={page === id ? 'nav-active' : ''} aria-current={page === id ? 'page' : undefined} onClick={() => setMenu(false)}>
-          <Icon size={19}/><span>{title}</span></a>)}</nav>
+      <Brand/>
+      <button className="close-menu" aria-label="메뉴 닫기" onClick={()=>setMenu(false)}><X size={19}/></button>
+      <nav aria-label="관리자 메뉴">{[
+        {label:'워크스페이스', ids:['overview','users','activity','levels']},
+        {label:'운영 관리', ids:['bot','audit','system']}
+      ].map(group=><div className="nav-group" key={group.label}><div className="nav-label">{group.label}</div>
+        {group.ids.map(id=>pages.find(p=>p.id===id)!).map(({id,title,icon:Icon})=>
+          <a key={id} href={'#'+id} className={page===id?'nav-active':''} aria-current={page===id?'page':undefined} onClick={()=>setMenu(false)}>
+            <Icon size={19}/><span>{title}</span></a>)}</div>)}</nav>
       <div className="sidebar-footer"><span className="admin-icon"><ShieldCheck size={19}/></span><div><strong>관리자 세션</strong><small>인증됨</small></div>
         <button className="logout" aria-label="로그아웃" title="로그아웃" onClick={logout}><LogOut size={17}/></button></div>
     </aside>
     <div className="workspace">
-      <header className="topbar"><div className="breadcrumb"><button className="menu-button" aria-label="메뉴 열기" onClick={() => setMenu(true)}><Menu size={20}/></button>
+      <header className="topbar"><div className="breadcrumb"><button className="menu-button" aria-label="메뉴 열기" aria-expanded={menu} onClick={() => setMenu(true)}><Menu size={20}/></button>
         <span>관리자 콘솔</span><span className="crumb-sep">/</span><strong>{active.title}</strong></div>
-        <Quick pages={pages}/><div className="session-pill"><span className="status-dot"/> 관리자 연결됨</div></header>
+        <QuickSearch pages={pages}/><div className="session-pill"><span className="status-dot"/> 관리자 연결됨</div></header>
       <main className="content">
         <Suspense key={location.hash} fallback={<Loading/>}>
         {page === 'overview' && <Overview revision={revision} refresh={() => setRevision(n => n + 1)}/>}
